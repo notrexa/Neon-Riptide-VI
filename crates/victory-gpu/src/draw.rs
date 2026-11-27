@@ -265,6 +265,22 @@ fn recheck_soon() -> bool {
 /// look reads 48 KiB, and a frame bakes up to sixteen times).
 const BAKE_AHEAD: [u64; 2] = [12, 2];
 
+/// Bytes the pass before a bake may upload (`VICTORY_BAKE_STAGE_MB`; unset:
+/// 2 GiB, as before). A bake's pass passes over the per-frame limits: on a
+/// 16 GB PC one frame of a world load staged 823 MB, and the next host list
+/// could not be made (E_OUTOFMEMORY). A smaller amount leaves the rest due
+/// for the next passes; a bake that samples one of those bakes a stand-in.
+fn bake_bytes() -> u64 {
+    static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        std::env::var("VICTORY_BAKE_STAGE_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&mb| mb > 0)
+            .map_or(2 << 30, |mb| mb << 20)
+    })
+}
+
 /// What [`crate::descriptor::host::HostHeap::texture_news`] said when the
 /// pass before a bake last served all there was, plus one (0: it did not):
 /// until something is new, the next bakes of the frame need no pass.
@@ -2544,7 +2560,7 @@ impl State {
                         );
                     }
                     BAKE_SERVED.store(0, Ordering::Relaxed);
-                    PASS_BUDGET.set(Some((left, 2 << 30, true)));
+                    PASS_BUDGET.set(Some((left, bake_bytes(), true)));
                     served = self.heap_textures(bake_list, heap, host, Some(&mut sync));
                     PASS_BUDGET.set(None);
                 }
@@ -2583,7 +2599,7 @@ impl State {
                 }
             }
             EARLY_TEXTURE_PASSES[1].fetch_add(1, Ordering::Relaxed);
-            PASS_BUDGET.set(Some((left, 2 << 30, true)));
+            PASS_BUDGET.set(Some((left, bake_bytes(), true)));
             crate::texture::BAKING.set(exact);
             let _ = self.heap_textures(list, heap, host, None);
             crate::texture::BAKING.set(false);
@@ -2709,7 +2725,7 @@ impl State {
         let asked = *PER_FRAME_MB.get_or_init(|| {
             std::env::var("VICTORY_TEXTURE_STAGE_MB").ok().and_then(|v| v.trim().parse::<u64>().ok())
         });
-        let per_frame = match asked {
+        let base = match asked {
             Some(mb) => mb << 20,
             None => {
                 let base = staging_budget_per_frame(memory.map(|[budget, ..]| budget));
@@ -2720,11 +2736,38 @@ impl State {
                 }
             }
         };
+        // The pass's share follows the memory the PC and the card have left,
+        // asked-for amounts included: with 384 MB asked on a 16 GB PC a world
+        // load staged 740 MB in one frame, the card's use reached 8.8 GB and
+        // the PC's shared memory 7 GB, and a list could no longer be made
+        // (E_OUTOFMEMORY, device removed). `VICTORY_TEXTURE_STAGE_ADAPT=0`
+        // keeps the amount as it is.
+        let per_frame = if stage_adapts() {
+            adaptive_stage(
+                base,
+                crate::residency::critical_commit(),
+                crate::residency::pressured(),
+                // The fuller of the card's own memory and the PC's memory
+                // shared with it: upload buffers live in the shared group,
+                // whose budget is about half the PC's RAM (7.5 GB on 16 GB).
+                // It reached 7.45 GB on a Series S load with the card's own
+                // at 80 %, and a 64 MB upload buffer could not be made.
+                memory.map(|[budget, used, shared_budget, shared_used]| {
+                    fuller((budget, used), (shared_budget, shared_used))
+                }),
+            )
+        } else {
+            base
+        };
         static FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
         static SPENT: AtomicU64 = AtomicU64::new(0);
         let frame = crate::frame::current();
         if FRAME.swap(frame, Ordering::Relaxed) != frame {
             SPENT.store(0, Ordering::Relaxed);
+            // Draws of the frame before, for `quiet_budget`.
+            static DRAWN_AT: AtomicU64 = AtomicU64::new(0);
+            let drawn = DRAWN.load(Ordering::Relaxed);
+            LAST_FRAME_DRAWS.store(drawn.saturating_sub(DRAWN_AT.swap(drawn, Ordering::Relaxed)), Ordering::Relaxed);
         }
         // No more of them are made while the card has no room
         // (`resource::room`): by what is alive now, not by what was ever
@@ -2822,6 +2865,17 @@ impl State {
         static CATCHUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let catchup = *CATCHUP.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_CATCHUP").is_none_or(|v| v != "0"));
         let (per_frame, span) = if catchup && on_time >= 1024 { (per_frame * 3, span * 3) } else { (per_frame, span) };
+        // A frame that draws next to nothing (a pause menu: 89 draws at 30
+        // fps, against 5,500 at 8 fps in the world) leaves the thread and
+        // the card idle: the queue gets more of it, so what streamed in
+        // meanwhile is there when play goes on.
+        let (per_frame, span) = quiet_budget(
+            per_frame,
+            span,
+            LAST_FRAME_DRAWS.load(Ordering::Relaxed),
+            on_time,
+            crate::residency::critical_commit(),
+        );
         // A run made early (`State::early_textures`) has a budget of its
         // own: its bytes on top of what the frame has spent so far.
         // (Not `most`: that is the longest wait between looks, used below.)
@@ -5258,6 +5312,84 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
 
 /// Per-frame texture staging byte budget scaled from the adapter's local VRAM
 /// budget (`None` keeps the 192 MiB 12 GiB baseline).
+/// Whether the texture pass's share per frame follows memory headroom
+/// (`VICTORY_TEXTURE_STAGE_ADAPT=0`: no).
+fn stage_adapts() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_STAGE_ADAPT").is_none_or(|v| v != "0"))
+}
+
+/// The bytes the texture pass may stage this frame: `base` while there is
+/// room, less as the PC's commit or physical memory runs short
+/// (`critical`, `pressured`: `residency`) or the card's own memory nears its
+/// budget (`card`: budget and use). Never below 16 MB, so the queue still
+/// moves.
+fn adaptive_stage(base: u64, critical: bool, pressured: bool, card: Option<(u64, u64)>) -> u64 {
+    const MIB: u64 = 1 << 20;
+    let mut most = base;
+    if critical {
+        most = most.min(16 * MIB);
+    } else if pressured {
+        most = most.min(64 * MIB);
+    }
+    if let Some((budget, used)) = card
+        && budget > 0
+    {
+        // Above 85 % of the card's budget: a quarter; above 92 %: 16 MB.
+        if used.saturating_mul(100) >= budget.saturating_mul(92) {
+            most = most.min(16 * MIB);
+        } else if used.saturating_mul(100) >= budget.saturating_mul(85) {
+            most = most.min((base / 4).max(16 * MIB));
+        }
+    }
+    most.max(16 * MIB)
+}
+
+/// Draws of the last whole frame the texture pass saw (`DRAWN` between two
+/// frames' first passes).
+static LAST_FRAME_DRAWS: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// The texture pass's bytes and time when the frame before drew next to
+/// nothing (`VICTORY_TEXTURE_QUIET_DRAWS`, default 400; 0: never): four
+/// times the bytes up to 256 MB, twice the time, while slots are due. Not
+/// when commit is critical, and not when memory already held the amount
+/// at its 16 MB floor (the card or the shared group nearly full).
+fn quiet_budget(
+    per_frame: u64,
+    span: std::time::Duration,
+    last_draws: u64,
+    due: usize,
+    critical: bool,
+) -> (u64, std::time::Duration) {
+    const MIB: u64 = 1 << 20;
+    static QUIET: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let quiet = *QUIET.get_or_init(|| {
+        std::env::var("VICTORY_TEXTURE_QUIET_DRAWS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(400)
+    });
+    if quiet_frame(last_draws, quiet) && due > 0 && !critical && per_frame >= 32 * MIB {
+        static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SAID.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_power_of_two() {
+            tracing::info!(passes = n, last_draws, due, "a quiet frame (a menu): the texture pass takes more of it");
+        }
+        ((per_frame * 4).clamp(per_frame, 256 * MIB), span * 2)
+    } else {
+        (per_frame, span)
+    }
+}
+
+/// Whether a frame of `draws` is quiet for a threshold of `quiet` (0: none is).
+fn quiet_frame(draws: u64, quiet: u64) -> bool {
+    quiet > 0 && draws < quiet
+}
+
+/// Of two (budget, use) memory groups, the one nearer its budget; a group
+/// with no budget counts as empty.
+fn fuller(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
+    let share = |(budget, used): (u64, u64)| if budget == 0 { 0.0 } else { used as f64 / budget as f64 };
+    if share(b) > share(a) { b } else { a }
+}
+
 fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
     const GIB: u64 = 1 << 30;
     const MIB: u64 = 1 << 20;
@@ -5271,7 +5403,52 @@ fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{next_texture_recheck, staging_budget_per_frame};
+    use super::{adaptive_stage, fuller, next_texture_recheck, quiet_frame, staging_budget_per_frame};
+
+    #[test]
+    fn a_menu_frame_is_quiet_and_the_world_is_not() {
+        // A pause menu drew 89; the world 2,000 to 6,000; none seen yet: MAX.
+        assert!(quiet_frame(89, 400));
+        assert!(!quiet_frame(5500, 400));
+        assert!(!quiet_frame(u64::MAX, 400));
+        assert!(!quiet_frame(89, 0));
+    }
+
+    #[test]
+    fn the_fuller_memory_group_decides() {
+        const GIB: u64 = 1 << 30;
+        // The card's own at 80 %, the shared group at 99 %: the shared one.
+        let own = (11 * GIB, 9 * GIB);
+        let shared = (7 * GIB + GIB / 2, 7 * GIB + (450 << 20));
+        assert_eq!(fuller(own, shared), shared);
+        assert_eq!(fuller(shared, own), shared);
+        // No shared budget reported: the card's own.
+        assert_eq!(fuller(own, (0, 5 * GIB)), own);
+        // So staging drops to its floor when the shared group is nearly full.
+        assert_eq!(adaptive_stage(256 << 20, false, false, Some(fuller(own, shared))), 16 << 20);
+    }
+
+    #[test]
+    fn texture_staging_follows_memory_headroom() {
+        const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
+        let card = |used_gb: u64| Some((12 * GIB, used_gb * GIB));
+        // Room everywhere: what was asked, however large.
+        assert_eq!(adaptive_stage(384 * MIB, false, false, card(5)), 384 * MIB);
+        assert_eq!(adaptive_stage(384 * MIB, false, false, None), 384 * MIB);
+        // The PC under pressure, or its commit critical.
+        assert_eq!(adaptive_stage(384 * MIB, false, true, card(5)), 64 * MIB);
+        assert_eq!(adaptive_stage(384 * MIB, true, true, card(5)), 16 * MIB);
+        // The card near its budget (10.5 of 12 GB = 87.5 %, 11.5 = 95.8 %).
+        assert_eq!(adaptive_stage(384 * MIB, false, false, Some((12 * GIB, 10 * GIB + 512 * MIB))), 96 * MIB);
+        assert_eq!(adaptive_stage(384 * MIB, false, false, Some((12 * GIB, 11 * GIB + 512 * MIB))), 16 * MIB);
+        // Never below 16 MB, never above what was asked.
+        assert_eq!(adaptive_stage(8 * MIB, false, false, card(1)), 16 * MIB);
+        assert_eq!(adaptive_stage(128 * MIB, false, true, card(1)), 64 * MIB);
+        assert_eq!(adaptive_stage(32 * MIB, false, true, card(1)), 32 * MIB);
+        // A budget of zero is not divided by.
+        assert_eq!(adaptive_stage(128 * MIB, false, false, Some((0, 5 * GIB))), 128 * MIB);
+    }
 
     #[test]
     fn only_previously_changed_textures_keep_the_final_recheck_interval() {

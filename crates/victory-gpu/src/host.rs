@@ -1232,6 +1232,10 @@ pub(crate) struct HostList {
 /// A list's prelude: an allocator and a closed list.
 type Prelude = (ID3D12CommandAllocator, ID3D12GraphicsCommandList);
 
+/// Waits between tries at a prelude the host has no memory for (3.1 s in
+/// all): a stall instead of the end of the run.
+const PRELUDE_RETRY_MS: [u64; 6] = [50, 100, 200, 400, 800, 1600];
+
 /// Whether a host list's prelude is made when the list first needs one. A
 /// prelude runs the texture transitions and twin copies a list needs before
 /// it; lists that name no texture never have one, and every host list was
@@ -4662,25 +4666,50 @@ impl Host {
     }
 
     /// An allocator and a closed list for a prelude.
+    ///
+    /// Out of memory is waited out ([`PRELUDE_RETRY_MS`]): on a 16 GB PC a
+    /// world load staged 823 MB of textures in one frame, the next prelude
+    /// could not be made (E_OUTOFMEMORY) and the run ended (device removed).
+    /// Such a peak passes once the card has run what holds the upload
+    /// buffers; meanwhile texture uploads are held back
+    /// ([`crate::residency::allocation_error`]) and spare scratch is let go.
     fn make_prelude(&self) -> Option<Prelude> {
-        // SAFETY: plain object creation.
-        let made: windows::core::Result<Prelude> = unsafe {
-            (|| {
-                let allocator: ID3D12CommandAllocator =
-                    self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
-                let list: ID3D12GraphicsCommandList =
-                    self.device
-                        .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
-                list.Close()?;
-                Ok((allocator, list))
-            })()
-        };
-        LISTS[1].fetch_add(1, Ordering::Relaxed);
-        match made {
-            Ok(prelude) => Some(prelude),
-            Err(e) => {
-                tracing::warn!(error = %e, "no host list for a prelude");
-                None
+        let mut waits = PRELUDE_RETRY_MS.iter();
+        loop {
+            // SAFETY: plain object creation.
+            let made: windows::core::Result<Prelude> = unsafe {
+                (|| {
+                    let allocator: ID3D12CommandAllocator =
+                        self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                    let list: ID3D12GraphicsCommandList =
+                        self.device
+                            .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                    list.Close()?;
+                    Ok((allocator, list))
+                })()
+            };
+            LISTS[1].fetch_add(1, Ordering::Relaxed);
+            match made {
+                Ok(prelude) => return Some(prelude),
+                Err(e) => {
+                    let out_of_memory = e.code() == windows::Win32::Foundation::E_OUTOFMEMORY;
+                    match waits.next() {
+                        Some(&ms) if out_of_memory => {
+                            tracing::warn!(
+                                error = %e,
+                                wait_ms = ms,
+                                "no host list for a prelude yet: out of memory, waiting for it to clear"
+                            );
+                            crate::residency::allocation_error(&e);
+                            trim_spare_chunks();
+                            std::thread::sleep(std::time::Duration::from_millis(ms));
+                        }
+                        _ => {
+                            tracing::warn!(error = %e, "no host list for a prelude");
+                            return None;
+                        }
+                    }
+                }
             }
         }
     }

@@ -191,6 +191,19 @@ pub fn run(
             None => println!("frame rate: our clock {ms} ms; the title's own rate (30) left as it is"),
         }
     }
+    // The title's hang watchdog (VICTORY_HANG_WATCHDOG=1 keeps it): at a
+    // frame or two a second it takes the world for hung and faults on
+    // purpose a minute or two in; its three branches into that fault are
+    // turned off.
+    #[cfg(windows)]
+    if execute && victory_loader::hang_watchdog::asked() {
+        use victory_loader::hang_watchdog::{Patched, SITES, apply};
+        let size = image.info().size_of_image as usize;
+        // SAFETY: the image stays mapped and nothing of it has run yet.
+        let done = unsafe { apply(image.base(), size, &SITES) };
+        let patched = done.iter().filter(|d| **d == Patched::Done).count();
+        println!("hang watchdog: {patched} of {} branches into the title's deliberate crash turned off", SITES.len());
+    }
     // The output size and render scale (VICTORY_OUTPUT, VICTORY_RENDER_SCALE,
     // VICTORY_UPSCALER; each off without it).
     #[cfg(windows)]

@@ -346,6 +346,28 @@ fn feature_levels(data: *mut c_void) -> HRESULT {
     }
 }
 
+/// What the descriptions hold, as logged (2026-11-27, Series S, 1.0.2.1;
+/// title+0x24774c0 walks a queue of jobs and calls 0x1c8 with
+/// `(job+0x40, IID_ID3D12PipelineState, out)`, skipping the job on failure).
+/// No DXBC container in either: the program is raw GFX10 code in graphics
+/// memory, its metadata a hardware-level layout of its own, not `FSSM`.
+///
+/// - 0x1c8, graphics, two stages: root signature, then (address, size)
+///   pairs: (CPU, 0x184) pipeline state, `08 d8 05 40 04 ...`; (CPU,
+///   0x78-0xbc) a table with `ffffffff` fields; (GPU, 0x140-0x400, 256-byte
+///   aligned) stage 1 code; (CPU, 0x30-0x190) stage 1 metadata, `02 00 00
+///   00 <size> 00 00 00 <n> 00 00 00 40 04 03 00 41 00 00 00 01 04 00 00
+///   ...`; (GPU) stage 2 code; (CPU, 0x30-0x2f0) stage 2 metadata; zeros.
+/// - 0x218, one program, records one after another: (CPU, 0x1c) `00 cf 05
+///   40 02 01 09 6c ...`; (CPU, 0x14) a hash then `03 00 00 00`; (GPU,
+///   0x180-0x400) code; (CPU, 0x118-0x1d8) metadata `03 04 00 00 ...`;
+///   two CPU pointers; a 64-bit hash; 0; then the next record.
+///
+/// Writing them means turning that metadata into what the translator reads
+/// from `FSSM` records (`victory-shader`'s `native`: code offset and size,
+/// wave size, root layout and used-resource tables, register counts, PS
+/// inputs), which is not known yet.
+///
 /// Device methods 0x1c8 and 0x218 (`SLOT`). The title calls both
 /// (title+0x2477578 and title+0x24800d5) as `(this, description, interface
 /// id, out)`, asks for `ID3D12PipelineState`, and on success keeps the
@@ -395,6 +417,37 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
             first_points_at = format_args!("{first:x?}"),
             "a pipeline creation method that is not implemented: the title goes without this pipeline"
         );
+        // Diagnostics for writing the two methods: the description's words
+        // after the root signature read as (address, size) pairs; the first
+        // 32 bytes at each address (as hex and as text, so container magics
+        // such as DXBC show), for the first calls only.
+        #[cfg(windows)]
+        if calls <= 2
+            && let Some(w) = description.as_ref()
+        {
+            for (i, pair) in w[1..].chunks_exact(2).enumerate() {
+                let (at, size) = (pair[0] as usize, pair[1]);
+                if at == 0 || size == 0 || size > 0x100_0000 {
+                    continue;
+                }
+                let mut head = [0u8; 32];
+                if !crate::host::read_into(at as *const u8, &mut head) {
+                    tracing::warn!(slot = format_args!("{:#x}", SLOT), calls, pair = i, at = format_args!("{at:#x}"), size, "pipeline description pair: unreadable");
+                    continue;
+                }
+                let text: String = head.iter().map(|&b| if b.is_ascii_graphic() { b as char } else { '.' }).collect();
+                tracing::warn!(
+                    slot = format_args!("{:#x}", SLOT),
+                    calls,
+                    pair = i,
+                    at = format_args!("{at:#x}"),
+                    size = format_args!("{size:#x}"),
+                    head = format_args!("{head:02x?}"),
+                    text,
+                    "pipeline description pair"
+                );
+            }
+        }
     }
     E_NOTIMPL
 }
