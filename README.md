@@ -1,3 +1,23 @@
+<p align="center">
+  <img src="docs/victory-launcher-3060-logo.png" alt="VIctory Launcher 3060" width="220">
+</p>
+
+<h1 align="center">VIctory Launcher 3060</h1>
+
+<p align="center"><b>Düşük sistemde akıcı oynatmak.</b><br>
+RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar ve düzeltmeler.</p>
+
+<p align="center"><img src="docs/victory-launcher-3060-banner.png" alt="VIctory Launcher 3060" width="720"></p>
+
+- Bellek dolunca çökme yerine bekleyip yeniden deneme
+- Dokuların küçük paketlerle yüklenmesi, menüdeyken hızlı yükleme
+- Oyunun kendi donma korumasının kapatılması
+- Klavye + fare desteği (`VICTORY_MOUSE=1`)
+
+Bu sürüm [DoubleGhosty/cool_fox](https://github.com/DoubleGhosty/cool_fox) üzerine kuruludur; aşağıdaki açıklama oradan gelir.
+
+---
+
 # cool_fox
 
 [![CI](https://github.com/DoubleGhosty/cool_fox/actions/workflows/ci.yml/badge.svg)](https://github.com/DoubleGhosty/cool_fox/actions/workflows/ci.yml)
