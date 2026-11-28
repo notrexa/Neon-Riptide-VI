@@ -1,0 +1,936 @@
+//! Launcher settings, presets and the environment they turn into.
+//!
+//! Every knob here is a `VICTORY_*` environment variable read by VIctory (an Xbox Series compatibility layer).
+//! Names and meanings come from the strings inside the VIctory binary and
+//! from the original `Play-VIctory.cmd`.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum Console {
+    SeriesS,
+    SeriesX,
+}
+
+impl Console {
+    pub fn arg(self) -> &'static str {
+        match self {
+            Console::SeriesS => "series-s",
+            Console::SeriesX => "series-x",
+        }
+    }
+}
+
+/// What upscales the scene (foxhound layer).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum Upscaler {
+    /// The title's own choice (Series S: FSR4 at 2/3; a custom output: its
+    /// own upscaler, VICTORY_UPSCALER=6).
+    Own,
+    /// The title's FidelityFX path at the mode's scale (VICTORY_FSR_PATH=1).
+    Fsr,
+    /// NVIDIA DLSS through Streamline (Series X profile; SDK folder needed).
+    Dlss,
+}
+
+/// How large the scene is drawn, of the output (VICTORY_DLSS_MODE: FSR and
+/// DLSS name the modes the same).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum UpscaleMode {
+    Native,
+    Quality,
+    Balanced,
+    Performance,
+    UltraPerformance,
+}
+
+impl UpscaleMode {
+    pub const ALL: [UpscaleMode; 5] =
+        [UpscaleMode::Native, UpscaleMode::Quality, UpscaleMode::Balanced, UpscaleMode::Performance, UpscaleMode::UltraPerformance];
+
+    pub fn env(self) -> &'static str {
+        match self {
+            UpscaleMode::Native => "dlaa",
+            UpscaleMode::Quality => "quality",
+            UpscaleMode::Balanced => "balanced",
+            UpscaleMode::Performance => "performance",
+            UpscaleMode::UltraPerformance => "ultraperformance",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            UpscaleMode::Native => "Yerel (AA)",
+            UpscaleMode::Quality => "Kalite",
+            UpscaleMode::Balanced => "Dengeli",
+            UpscaleMode::Performance => "Performans",
+            UpscaleMode::UltraPerformance => "Ultra perf.",
+        }
+    }
+
+    /// The scene's share of the output, per side.
+    pub fn scale(self) -> f32 {
+        match self {
+            UpscaleMode::Native => 1.0,
+            UpscaleMode::Quality => 1.0 / 1.5,
+            UpscaleMode::Balanced => 1.0 / 1.7,
+            UpscaleMode::Performance => 0.5,
+            UpscaleMode::UltraPerformance => 1.0 / 3.0,
+        }
+    }
+}
+
+/// Frame generation (foxhound layer).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum FrameGen {
+    Off,
+    /// AMD FSR Frame Generation, any GPU (VICTORY_FRAMEGEN=fsr).
+    Fsr,
+    /// NVIDIA DLSS Frame Generation, RTX 40 or later, with DLSS.
+    Dlss,
+}
+
+/// How the game's window is shown (VICTORY_DISPLAY).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum Display {
+    Fullscreen,
+    Borderless,
+    Windowed,
+}
+
+impl Display {
+    pub fn env(self) -> &'static str {
+        match self {
+            Display::Fullscreen => "fullscreen",
+            Display::Borderless => "borderless",
+            Display::Windowed => "windowed",
+        }
+    }
+}
+
+/// The rate the title is told to run at (VICTORY_FRAME_INTERVAL_MS).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum FrameRate {
+    Title,
+    Fps40,
+    Fps60,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum Profile {
+    /// Tuned for the detected machine (6 cores without SMT).
+    ThisPc,
+    /// RTX 4060 (8 GB) / Intel i5-13400F (6P + 4E, 16 threads) / 32 GB DDR4.
+    Rtx4060,
+    /// Exactly what `Play-VIctory.cmd pareto-residency` sets.
+    Pareto,
+    /// The user changed something.
+    Custom,
+}
+
+impl Profile {
+    pub fn title(self) -> &'static str {
+        match self {
+            Profile::ThisPc => "Bu PC için",
+            Profile::Rtx4060 => "RTX 4060 / i5-13400F",
+            Profile::Pareto => "Orijinal (pareto)",
+            Profile::Custom => "Özel",
+        }
+    }
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Profile::ThisPc => "RTX 3060 / Ryzen 5 3500X / 16 GB'ta test edilen ayarlar: 960×540 iç çözünürlük, küçük doku paketleri, normal öncelik, NVIDIA için güvenli yamalar.",
+            Profile::Rtx4060 => "RTX 4060 (8 GB) / i5-13400F / 32 GB için: Series S, FSR4 ile 1080p, 8 GB kartta sorun çıkaran Port 1 kapalı, işler hızlı çekirdeklerde. Henüz o sistemde denenmedi.",
+            Profile::Pareto => "Play-VIctory.cmd'nin değerleri, hiçbir şey değiştirilmeden.",
+            Profile::Custom => "Kendi ayarların. Bir değeri değiştirdiğinde buraya geçilir.",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Settings {
+    pub game_dir: String,
+    pub emulator_path: String,
+    pub cache_dir: String,
+    pub console: Console,
+    pub profile: Profile,
+
+    // CPU
+    pub above_normal_priority: bool,
+    pub fast_cores: bool,
+    /// 0 = emulator default.
+    pub pipeline_workers: u32,
+    pub thin: bool,
+    /// 0 = emulator default.
+    pub thin_threads: u32,
+    pub async_submit: bool,
+    pub map_threads: u32,
+
+    // Textures / streaming
+    pub texture_no_wait: bool,
+    pub upload_ahead: bool,
+    pub levels_on_demand: bool,
+    pub pipeline_book: bool,
+
+    /// VICTORY_JOIN_PARTS=8 when on, 0 when off (NVIDIA: repeats video frames).
+    pub join_parts: bool,
+
+    // Renderer ports and guards (newer cool_fox builds; older ones ignore them)
+    pub port_guard: bool,
+    pub port_journal: bool,
+    /// Renderer port 1 (VICTORY_PORT_CONSTANTS): the title's 174 MB constants heap is read by
+    /// the card in place: no uploads or fills. Those fills made the submitting
+    /// thread wait ~110 ms a frame for the card. Port 5 (CBV) stays off: with it
+    /// 8 GB NVIDIA cards dropped road surfaces.
+    pub port_constants: bool,
+    /// Off writes VICTORY_TEXTURE_GUARD=0 (colour noise on skin otherwise).
+    pub texture_guard: bool,
+    pub library_store_later: bool,
+    /// VICTORY_PIPELINE_WAIT_MS=0: never stall a frame for a pipeline.
+    pub pipeline_no_wait: bool,
+
+    // Memory / CPU relief for 16 GB machines
+    /// VICTORY_TEXTURE_BUDGET_MB; 0 = the emulator's own (sized from VRAM
+    /// only). Every MB the card holds also counts against Windows' commit,
+    /// so on 16 GB of RAM an uncapped budget pushes the run into the page
+    /// file (measured: 18.8 GB committed, 2,500 hard faults/s).
+    pub texture_budget_mb: u32,
+    /// VICTORY_D3D12_BACKGROUND=0: the driver's background shader
+    /// recompiles off (they ran for minutes on an already full CPU).
+    pub no_driver_background: bool,
+    /// VICTORY_CARD_AWAKE=1: a compute loop that never lets the card idle
+    /// (keeps clocks up). On an RTX 3060 it held the card 78 % busy with
+    /// nothing of ours queued, a loading frame took 458 ms and the desktop
+    /// froze with it; off unless asked.
+    pub card_awake: bool,
+    /// VICTORY_TEXTURE_STAGE_MB: texture bytes uploaded per frame; 0 = the
+    /// emulator's (128 MB on low-RAM PCs). At 4-5 fps a world's 25,000-texture
+    /// backlog drained for minutes; more per frame drains it in fewer frames.
+    pub texture_stage_mb: u32,
+
+    // Picture
+    /// VICTORY_OUTPUT, one of the title's modes ("" = its own: 3840x2160 on
+    /// Series X, drawn at 2560x1440). The render size is 2/3 of it.
+    pub output: String,
+    /// VICTORY_RENDER_SCALE 0.5-1.0 (Series X); 0 = the title's 2/3.
+    pub render_scale: f32,
+
+    // Input
+    /// VICTORY_MOUSE=1: mouse moves the camera (right stick), left/right
+    /// click are LT/RT, while no gamepad is connected. Holds the cursor in
+    /// the window; Alt lets it go.
+    pub mouse_look: bool,
+    /// VICTORY_MOUSE_SENS (1 = full stick at 150 px per 100 ms).
+    pub mouse_sens: f32,
+    pub ambient: f32,
+    /// "constant:<v>" instead of the frame estimate (no wash-out in doorways).
+    pub ambient_constant: bool,
+    pub ambient_air: f32,
+
+    // Tools
+    pub log_level: String,
+    /// 0 = emulator default.
+    pub shader_jobs: u32,
+    /// 0 = emulator default.
+    pub warm_jobs: u32,
+    /// Extra environment, "KEY=VALUE" separated by ";" or new lines; set last,
+    /// so they win over everything above (diagnostics switches such as
+    /// VICTORY_PROFILE).
+    pub extra_env: String,
+    /// The layer is foxhound (readmet3xt-lab/foxhound, with our fixes on
+    /// top): its switch set is added ([`FOXHOUND_FIXED`]), the mouse goes
+    /// through its controls file, and Play translates shaders and warms
+    /// pipelines first.
+    pub foxhound: bool,
+    /// AMD FSR Frame Generation (`VICTORY_FRAMEGEN=fsr`, our foxhound layer):
+    /// forces the title's FidelityFX path (Series S 1920x1080, whose inputs it
+    /// reads) and the line of submissions it presents from.
+    pub fsr_framegen: bool,
+    /// What upscales the scene, and at what scale.
+    pub upscaler: Upscaler,
+    pub upscale_mode: UpscaleMode,
+    /// Frame generation; `fsr_framegen` above is the older switch for FSR.
+    pub framegen: FrameGen,
+    /// NVIDIA Streamline SDK's folder (its bin\x64), for DLSS.
+    pub streamline_dir: String,
+    pub display: Display,
+    /// VICTORY_VRAM_BUDGET_MB in GB; 0 = what Windows gives.
+    pub vram_limit_gb: u32,
+    pub frame_rate: FrameRate,
+    /// High priority (above normal is `above_normal_priority`), set on the
+    /// running game at once.
+    pub high_priority: bool,
+    /// Series X: foxhound's native 1440p output (VICTORY_NATIVE_1440P).
+    pub native_1440p: bool,
+    /// victory-diag.exe beside the launcher (slower; F2 saves the frame).
+    pub diag_build: bool,
+    /// Camera up and down inverted (foxhound's controls file, read live).
+    pub invert_y: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let mut s = Settings {
+            game_dir: String::new(),
+            emulator_path: String::new(),
+            cache_dir: default_cache_dir(),
+            console: Console::SeriesS,
+            profile: Profile::ThisPc,
+            above_normal_priority: true,
+            fast_cores: true,
+            pipeline_workers: 0,
+            thin: true,
+            thin_threads: 0,
+            async_submit: false,
+            map_threads: 1,
+            texture_no_wait: true,
+            upload_ahead: true,
+            levels_on_demand: true,
+            pipeline_book: true,
+            join_parts: false,
+            port_guard: true,
+            port_journal: true,
+            port_constants: true,
+            texture_guard: false,
+            library_store_later: true,
+            pipeline_no_wait: true,
+            texture_budget_mb: 0,
+            texture_stage_mb: 0,
+            no_driver_background: true,
+            card_awake: false,
+            output: "1920x1080".into(),
+            render_scale: 0.0,
+            mouse_look: true,
+            mouse_sens: 1.0,
+            ambient: 0.8,
+            ambient_constant: false,
+            ambient_air: 1.5,
+            log_level: "warn".into(),
+            shader_jobs: 0,
+            warm_jobs: 0,
+            extra_env: String::new(),
+            foxhound: true,
+            fsr_framegen: false,
+            upscaler: Upscaler::Own,
+            upscale_mode: UpscaleMode::Quality,
+            framegen: FrameGen::Off,
+            streamline_dir: String::new(),
+            display: Display::Fullscreen,
+            vram_limit_gb: 0,
+            frame_rate: FrameRate::Title,
+            high_priority: false,
+            native_1440p: false,
+            diag_build: false,
+            invert_y: false,
+        };
+        s.apply_profile(Profile::ThisPc, 6);
+        s
+    }
+}
+
+pub fn default_cache_dir() -> String {
+    std::env::var("LOCALAPPDATA")
+        .map(|d| format!("{d}\\VIctory\\cache-pareto"))
+        .unwrap_or_default()
+}
+
+/// Variables the pareto build always sets and the launcher does not expose.
+const PARETO_FIXED: &[(&str, &str)] = &[
+    ("VICTORY_RELAY", "2"),
+    ("VICTORY_WIDE_BACK", "1"),
+    ("VICTORY_CARD_REHASH_RUNS", "1"),
+    ("VICTORY_JOIN_COPIES", "1"),
+    ("VICTORY_INDIRECT_WINDOW", "1"),
+    ("VICTORY_RELAY_COPY", "1"),
+    ("VICTORY_CARD_STEPS", "2"),
+    ("VICTORY_INDIRECT_BATCH", "2"),
+    ("VICTORY_SHOW_AFTER", "1"),
+    ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
+];
+
+/// foxhound's launcher switch set (launcher\Launcher.cs `Base`, pre.4) beyond
+/// [`PARETO_FIXED`]; THIN, JOIN_PARTS, CARD_AWAKE and the texture budget stay
+/// with the profile: THIN and CARD_AWAKE were measured harmful on a 6-thread
+/// Ryzen 5 3500X with 16 GB.
+const FOXHOUND_FIXED: &[(&str, &str)] = &[
+    ("VICTORY_WC_NO_BACK", "1"),
+    ("VICTORY_WC_NO_BACK_MIN_KB", "1024"),
+    ("VICTORY_SOFT_VIEWS", "copies"),
+    ("VICTORY_TEXTURE_POOL", "1"),
+    ("VICTORY_RIPE_BLOCKS", "0"),
+    ("VICTORY_TEXTURE_CATCHUP", "0"),
+    ("VICTORY_TEXTURE_STAGE_MS", "16"),
+    ("VICTORY_PRELUDE_UPLOADS", "1"),
+    ("VICTORY_SHOW_NEW_LATER", "1"),
+    ("VICTORY_POOL_SMALL", "0"),
+    ("VICTORY_TABLED_REREAD", "1"),
+    ("VICTORY_QUEUE_HOST_TEXTURES", "0"),
+    ("VICTORY_TEXSPK_PASS_MS", "8"),
+    ("VICTORY_PASSES_HOT", "1"),
+    ("VICTORY_HEAP_SYNC_FIRST", "1"),
+    ("VICTORY_SYNC_IN_PLACE", "1"),
+    ("VICTORY_SPANS_QUICK", "1"),
+    ("VICTORY_SYNC_FINE", "1"),
+    ("VICTORY_HEAP_SYNC_AT_SUBMIT", "1"),
+    ("VICTORY_HELPER_PRIORITY", "1"),
+    ("VICTORY_AMBIENT_SPECULAR", "1"),
+    ("VICTORY_EARLY_DEPTH", "1"),
+    ("VICTORY_LEAVE_OUT", "02384a60fda6f2d0,731a39171b568298"),
+];
+
+/// Switches that do not change a shader's translation (foxhound's
+/// `NotOfShaders`, and ours of the same kind): left out of the stamp that
+/// decides whether Play translates the shaders again.
+const NOT_OF_SHADERS: &[&str] = &[
+    "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_FRAMEGEN", "VICTORY_FSR_DIR", "VICTORY_FSR_PATH", "VICTORY_NATIVE_1440P", "VICTORY_ASYNC_SUBMIT", "VICTORY_LAUNCHER_KEYS", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB",
+    "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND",
+    "VICTORY_RIPE_BLOCKS", "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_DISPLAY",
+    "VICTORY_CONTROLS_FILE", "VICTORY_CACHE_DIR", "VICTORY_CAPTION", "VICTORY_TEXTURE_STAGE_MB", "VICTORY_PROFILE",
+];
+
+/// Whether switch `k` leaves shader translations as they are.
+pub fn not_of_shaders(k: &str) -> bool {
+    NOT_OF_SHADERS.iter().any(|n| n.eq_ignore_ascii_case(k))
+}
+
+/// foxhound's keyboard and mouse file (`VICTORY_CONTROLS_FILE`).
+pub fn controls_file() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+    Path::new(&base).join("VIctory").join("controls.txt")
+}
+
+impl Settings {
+    /// Overwrites the tunable values with a preset. `logical_cores` sizes the
+    /// worker pools of the "this PC" preset.
+    pub fn apply_profile(&mut self, p: Profile, logical_cores: u32) {
+        // Shared pareto base.
+        self.above_normal_priority = true;
+        self.high_priority = false;
+        self.fast_cores = true;
+        self.async_submit = false;
+        self.map_threads = 1;
+        self.texture_no_wait = true;
+        self.upload_ahead = true;
+        self.levels_on_demand = true;
+        self.ambient = 0.8;
+        self.ambient_air = 1.5;
+        self.log_level = "warn".into();
+        match p {
+            Profile::Pareto => {
+                self.thin = true;
+                self.join_parts = true;
+                self.port_guard = false;
+                self.port_journal = false;
+                self.port_constants = false;
+                self.texture_guard = true;
+                self.library_store_later = false;
+                self.pipeline_no_wait = false;
+                self.ambient_constant = false;
+                self.texture_budget_mb = 0;
+                self.no_driver_background = false;
+                self.card_awake = true;
+                self.texture_stage_mb = 0;
+                self.extra_env = String::new();
+                self.output = String::new();
+                self.render_scale = 0.0;
+                self.pipeline_workers = 0;
+                self.thin_threads = 0;
+                self.pipeline_book = false;
+                self.shader_jobs = 0;
+                self.warm_jobs = 0;
+            }
+            Profile::ThisPc => {
+                // NVIDIA defaults of the newer cool_fox Play-VIctory.cmd: the
+                // async paths draw people without head skin and repeat video
+                // frames on GeForce; ports 6 and 7 save 2-5 ms and are safe.
+                self.thin = false;
+                self.join_parts = false;
+                self.port_guard = true;
+                self.port_journal = true;
+                self.port_constants = true;
+                self.texture_guard = false;
+                self.library_store_later = true;
+                self.pipeline_no_wait = true;
+                self.ambient_constant = true;
+                // 16 GB machines: cap what the card holds (it is charged to
+                // commit one for one) and keep the driver's recompiles off
+                // the CPU.
+                // 4 GB: 3 GB held textures back; 6 GB with 384 MB a frame ran the
+                // card and the PC out of memory (E_OUTOFMEMORY, device removed).
+                self.texture_budget_mb = 0; // adaptive staging now guards memory; a cap held textures back
+                // Texture packets: 823 MB staged in one frame of a world load ran
+                // the PC out of memory; 128 MB a frame, no catch-up (64 MB left
+                // water and faces waiting; out-of-memory is now waited out).
+                self.texture_stage_mb = 128;
+                self.no_driver_background = true;
+                self.card_awake = false;
+                // Normal priority: above it the desktop froze while the game paged.
+                self.above_normal_priority = false;
+                // Series S with the title's own upscaler: 1280x720 out, drawn at
+                // 960x540 (0.75). FSR4 at 1080p was sharper but about 15% slower
+                // in the world on an RTX 3060 / Ryzen 5 3500X.
+                self.output = "1280x720".into();
+                self.render_scale = 0.75;
+                // The submission waited 24% of its time for the descriptor sync
+                // and 11% for two compare threads (profile of 2026-11-27).
+                // foxhound's own descriptor sync and compare threads replace our early
+                // sync (VICTORY_HEAP_SYNC_EARLY) and WIDE_THREADS=3 tries.
+                self.extra_env = String::new();
+                self.foxhound = true;
+                // Leave room for the title's own threads: with 6 threads and no
+                // SMT, default pools (sized from the core count) compete with
+                // the game thread and show up as stutter.
+                let small = logical_cores <= 8;
+                self.pipeline_workers = if small { 2 } else { 0 };
+                self.thin_threads = if small { 2 } else { 0 };
+                // Record pipelines so "warm" can prebuild them later.
+                self.pipeline_book = true;
+                self.shader_jobs = 0;
+                self.warm_jobs = if small { 4 } else { 0 };
+            }
+            Profile::Rtx4060 => {
+                // Not tried on that machine yet: the RTX 3060 findings, with
+                // what the README says of 8 GB NVIDIA cards.
+                self.console = Console::SeriesS; // less memory than Series X; 8 GB on the card
+                self.above_normal_priority = false;
+                self.fast_cores = true; // 13400F: keep our threads on its six P cores
+                self.thin = false; // NVIDIA: heads without skin
+                self.join_parts = false;
+                self.port_guard = true;
+                self.port_journal = true;
+                self.port_constants = false; // 8 GB NVIDIA: C++ exception #15 (README)
+                self.texture_guard = false;
+                self.library_store_later = true;
+                self.pipeline_no_wait = true;
+                self.ambient_constant = true;
+                self.texture_budget_mb = 0;
+                self.texture_stage_mb = 128;
+                self.no_driver_background = true;
+                self.card_awake = false;
+                // FSR4 at 1080p: the faster CPU leaves room for the sharper picture.
+                self.output = String::new();
+                self.render_scale = 0.0;
+                // 16 threads: the pools size themselves.
+                self.pipeline_workers = 0;
+                self.thin_threads = 0;
+                self.pipeline_book = true;
+                self.shader_jobs = 0;
+                self.warm_jobs = 0;
+                self.extra_env = String::new();
+                self.foxhound = true;
+            }
+            Profile::Custom => {}
+        }
+        self.profile = p;
+    }
+
+    pub fn emulator(&self, launcher_dir: &Path) -> PathBuf {
+        if !self.emulator_path.trim().is_empty() {
+            return PathBuf::from(self.emulator_path.trim());
+        }
+        // The diagnostics build, when asked for and there.
+        if self.diag_build {
+            for dir in launcher_dir.ancestors().take(5) {
+                let p = dir.join("victory-diag.exe");
+                if p.exists() {
+                    return p;
+                }
+            }
+        }
+        // A newer build from source (victory.exe) wins over the shipped release.
+        const NAMES: [&str; 2] = ["victory.exe", "victory-3d-rtx-pareto-residency.exe"];
+        // Next to the launcher, or above it when it runs from
+        // <Launcher>\victory-launcher\target\release\.
+        for dir in launcher_dir.ancestors().take(5) {
+            for name in NAMES {
+                let p = dir.join(name);
+                if p.exists() {
+                    return p;
+                }
+            }
+        }
+        launcher_dir.join(NAMES[1])
+    }
+
+    pub fn game_exe(&self) -> PathBuf {
+        Path::new(self.game_dir.trim()).join("game_scarlett_master.exe")
+    }
+
+    /// The full environment for the emulator, in a stable order.
+    pub fn env(&self) -> Vec<(String, String)> {
+        let b = |v: bool| if v { "1" } else { "0" }.to_string();
+        let mut e: Vec<(String, String)> = PARETO_FIXED
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let mut put = |k: &str, v: String| e.push((k.to_string(), v));
+
+        put("VICTORY_GAME_DIR", self.game_dir.trim().to_string());
+        if !self.cache_dir.trim().is_empty() {
+            put("VICTORY_CACHE_DIR", self.cache_dir.trim().to_string());
+        }
+        if !self.above_normal_priority {
+            put("VICTORY_PROCESS_PRIORITY", "normal".into());
+        }
+        put("VICTORY_FAST_CORES", b(self.fast_cores));
+        if self.pipeline_workers > 0 {
+            put("VICTORY_PIPELINE_WORKERS", self.pipeline_workers.to_string());
+        }
+        put("VICTORY_THIN", b(self.thin));
+        if self.thin && self.thin_threads > 0 {
+            put("VICTORY_THIN_THREADS", self.thin_threads.to_string());
+        }
+        if self.async_submit {
+            put("VICTORY_ASYNC_SUBMIT", "1".into());
+        }
+        put("VICTORY_MAP_THREADS", self.map_threads.max(1).to_string());
+        put("VICTORY_TEXTURE_NO_WAIT", b(self.texture_no_wait));
+        put("VICTORY_UPLOAD_AHEAD", b(self.upload_ahead));
+        put("VICTORY_LEVELS_ON_DEMAND", b(self.levels_on_demand));
+        if self.pipeline_book {
+            put("VICTORY_PIPELINE_BOOK", "1".into());
+        }
+        put("VICTORY_JOIN_PARTS", if self.join_parts { "8" } else { "0" }.into());
+        put("VICTORY_PORT_GUARD", b(self.port_guard));
+        put("VICTORY_PORT_JOURNAL", b(self.port_journal));
+        put("VICTORY_PORT_CONSTANTS", b(self.port_constants));
+        if !self.texture_guard {
+            put("VICTORY_TEXTURE_GUARD", "0".into());
+        }
+        if self.library_store_later {
+            put("VICTORY_LIBRARY_STORE_LATER", "1".into());
+        }
+        if self.pipeline_no_wait {
+            put("VICTORY_PIPELINE_WAIT_MS", "0".into());
+        }
+        if self.texture_budget_mb > 0 {
+            put("VICTORY_TEXTURE_BUDGET_MB", self.texture_budget_mb.to_string());
+        }
+        if self.card_awake {
+            put("VICTORY_CARD_AWAKE", "1".into());
+        }
+        if self.no_driver_background {
+            put("VICTORY_D3D12_BACKGROUND", "0".into());
+        }
+        if self.texture_stage_mb > 0 {
+            put("VICTORY_TEXTURE_STAGE_MB", self.texture_stage_mb.to_string());
+        }
+        // Series S upscales with the title's FSR4, whose shipped tables only
+        // take a 1920x1080 output ("maxUpscaleSize must be 1920x1080;
+        // received 1280x720", then a panic), at a fixed 2/3. Asked for
+        // another size or scale there, the title is given its own upscaler
+        // instead (VICTORY_UPSCALER=6, as Series X uses), whose output size
+        // is free and whose scale VICTORY_RENDER_SCALE sets.
+        // FSR Frame Generation reads the inputs of the title's FidelityFX
+        // upscaling, which only the FSR4 path at 1920x1080 runs.
+        // FSR modes and FSR Frame Generation use the title's FidelityFX
+        // path, which on Series S only the FSR4 path at 1920x1080 runs.
+        let ffx = self.fidelityfx_path();
+        let custom = !ffx
+            && ((!self.output.trim().is_empty() && self.output.trim() != "1920x1080")
+                || (0.5..=1.0).contains(&self.render_scale));
+        if self.console == Console::SeriesX && self.native_1440p && self.foxhound {
+            // foxhound's own 1440p output: it sets the display mode itself.
+            put("VICTORY_NATIVE_1440P", "1".into());
+        } else if self.console == Console::SeriesS && !custom {
+            put("VICTORY_OUTPUT", "1920x1080".into());
+        } else {
+            if self.console == Console::SeriesS {
+                put("VICTORY_UPSCALER", "6".into());
+            }
+            if !self.output.trim().is_empty() {
+                put("VICTORY_OUTPUT", self.output.trim().to_string());
+            }
+            if (0.5..=1.0).contains(&self.render_scale) {
+                put("VICTORY_RENDER_SCALE", format!("{:.3}", self.render_scale));
+            }
+        }
+        if self.mouse_look {
+            put("VICTORY_MOUSE", "1".into());
+            put("VICTORY_MOUSE_SENS", format!("{:.2}", self.mouse_sens));
+        }
+        let amb = format!("{:.2}", self.ambient);
+        put(
+            "VICTORY_AMBIENT",
+            if self.ambient_constant { format!("constant:{amb}") } else { amb },
+        );
+        put("VICTORY_AMBIENT_AIR", format!("{:.2}", self.ambient_air));
+        put("VICTORY_LOG", self.log_level.clone());
+        if self.foxhound {
+            // Keyboard and mouse go through foxhound's controls file.
+            e.retain(|(k, _)| k != "VICTORY_MOUSE" && k != "VICTORY_MOUSE_SENS");
+            for (k, v) in FOXHOUND_FIXED {
+                e.retain(|(name, _)| name != k);
+                e.push((k.to_string(), v.to_string()));
+            }
+            e.push(("VICTORY_CONTROLS_FILE".into(), controls_file().display().to_string()));
+            // F1 in the game's window: our in-game menu (a "victory-key F1" line).
+            e.push(("VICTORY_LAUNCHER_KEYS".into(), "1".into()));
+        }
+        if self.foxhound {
+            let mut set = |k: &str, v: &str| {
+                e.retain(|(name, _)| name != k);
+                e.push((k.to_string(), v.to_string()));
+            };
+            let mode = self.upscale_mode.env();
+            match self.upscaler {
+                Upscaler::Own => {}
+                Upscaler::Fsr => {
+                    set("VICTORY_FSR_PATH", "1");
+                    set("VICTORY_DLSS_MODE", mode);
+                }
+                Upscaler::Dlss => {
+                    set("VICTORY_DLSS", "1");
+                    set("VICTORY_DLSS_MODE", mode);
+                    if !self.streamline_dir.trim().is_empty() {
+                        set("VICTORY_STREAMLINE_DIR", self.streamline_dir.trim());
+                    }
+                }
+            }
+            match self.framegen {
+                FrameGen::Off => {}
+                FrameGen::Fsr => set("VICTORY_FRAMEGEN", "fsr"),
+                FrameGen::Dlss => set("VICTORY_FRAMEGEN", "1"),
+            }
+            if self.framegen != FrameGen::Off {
+                // The scene's scale on the FidelityFX path, and the line of
+                // submissions frame generation presents from.
+                set("VICTORY_DLSS_MODE", mode);
+                if !self.thin {
+                    set("VICTORY_ASYNC_SUBMIT", "1");
+                }
+            }
+            set("VICTORY_DISPLAY", self.display.env());
+            if self.vram_limit_gb > 0 {
+                set("VICTORY_VRAM_BUDGET_MB", &(self.vram_limit_gb * 1024).to_string());
+            }
+            match self.frame_rate {
+                FrameRate::Title => {}
+                FrameRate::Fps40 => set("VICTORY_FRAME_INTERVAL_MS", "25"),
+                FrameRate::Fps60 => set("VICTORY_FRAME_INTERVAL_MS", "16.667"),
+            }
+        }
+        for item in self.extra_env.split([';', '\n']) {
+            if let Some((k, v)) = item.trim().split_once('=')
+                && !k.trim().is_empty()
+            {
+                let k = k.trim().to_string();
+                e.retain(|(name, _)| *name != k);
+                e.push((k, v.trim().to_string()));
+            }
+        }
+        e
+    }
+
+    pub fn load(path: &Path) -> Settings {
+        let mut s: Settings = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        // The older FSR Frame Generation switch.
+        if s.fsr_framegen {
+            s.fsr_framegen = false;
+            if s.framegen == FrameGen::Off {
+                s.framegen = FrameGen::Fsr;
+            }
+        }
+        s
+    }
+
+    /// Whether the title renders through its FidelityFX path (an FSR mode or
+    /// FSR Frame Generation, foxhound layer).
+    pub fn fidelityfx_path(&self) -> bool {
+        self.foxhound && (self.upscaler == Upscaler::Fsr || self.framegen == FrameGen::Fsr)
+    }
+
+    /// Writes foxhound's controls file from the mouse settings: the keys
+    /// keep the layer's defaults (lines not given), the mouse turns the
+    /// camera or not, at this sensitivity.
+    pub fn write_controls(&self) -> std::io::Result<()> {
+        let path = controls_file();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = format!(
+            "mouse {}\nsensitivity {:.2}\ninvert_y {}\n",
+            if self.mouse_look { 1 } else { 0 },
+            self.mouse_sens,
+            if self.invert_y { 1 } else { 0 }
+        );
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            std::fs::write(&path, text)?;
+        }
+        Ok(())
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let s = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        std::fs::write(path, s)
+    }
+
+    /// Paths written on another PC (another user name, another drive) that
+    /// are not here are found again: the game folder near the launcher, the
+    /// cache under this user's local app data (made if missing), the
+    /// emulator next to the launcher. Returns whether anything changed.
+    pub fn fix_paths(&mut self, launcher_dir: &Path) -> bool {
+        let mut changed = false;
+        let has_game = |d: &Path| d.join("game_scarlett_master.exe").is_file();
+        if self.game_dir.trim().is_empty() || !has_game(Path::new(self.game_dir.trim())) {
+            if let Some(found) = find_game_dir(launcher_dir, has_game) {
+                self.game_dir = found.display().to_string();
+                changed = true;
+            }
+        }
+        let cache = self.cache_dir.trim().to_string();
+        let cache_ok = !cache.is_empty()
+            && Path::new(&cache).parent().is_some_and(|p| p.exists())
+            && std::fs::create_dir_all(&cache).is_ok();
+        if !cache_ok {
+            self.cache_dir = default_cache_dir();
+            let _ = std::fs::create_dir_all(&self.cache_dir);
+            changed = true;
+        }
+        if !self.emulator_path.trim().is_empty() && !Path::new(self.emulator_path.trim()).is_file() {
+            self.emulator_path.clear();
+            changed = true;
+        }
+        changed
+    }
+}
+
+/// The folder holding `game_scarlett_master.exe` near the launcher: in a
+/// folder above it, or one level inside one of those (a "Game" folder
+/// first).
+fn find_game_dir(launcher_dir: &Path, has_game: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    for dir in launcher_dir.ancestors().take(5) {
+        if has_game(dir) {
+            return Some(dir.to_path_buf());
+        }
+        let game = dir.join("Game");
+        if has_game(&game) {
+            return Some(game);
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && has_game(&p) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn paths_of_another_pc_are_found_again() {
+        let root = std::env::temp_dir().join(format!("vl-paths-{}", std::process::id()));
+        let launcher = root.join("Launcher Claude Project");
+        let game = root.join("Game");
+        std::fs::create_dir_all(&launcher).unwrap();
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("game_scarlett_master.exe"), b"").unwrap();
+        let mut s = Settings {
+            game_dir: r"C:\Users\SomeoneElse\Desktop\Game".into(),
+            cache_dir: r"Q:\Users\SomeoneElse\AppData\Local\VIctory\cache".into(),
+            emulator_path: r"C:\Users\SomeoneElse\victory.exe".into(),
+            ..Settings::default()
+        };
+        assert!(s.fix_paths(&launcher));
+        assert_eq!(s.game_dir, game.display().to_string());
+        assert_eq!(s.cache_dir, default_cache_dir());
+        assert!(Path::new(&s.cache_dir).is_dir());
+        assert!(s.emulator_path.is_empty());
+        // Right already: nothing changes.
+        assert!(!s.fix_paths(&launcher));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod foxhound_tests {
+    use super::*;
+
+    #[test]
+    fn this_pc_on_foxhound_keeps_the_measured_choices() {
+        let mut s = Settings::default();
+        s.apply_profile(Profile::ThisPc, 6);
+        s.mouse_look = true;
+        let env = s.env();
+        let get = |k: &str| env.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert_eq!(get("VICTORY_SOFT_VIEWS").as_deref(), Some("copies"));
+        assert_eq!(get("VICTORY_HEAP_SYNC_AT_SUBMIT").as_deref(), Some("1"));
+        assert_eq!(get("VICTORY_THIN").as_deref(), Some("0"));
+        assert_eq!(get("VICTORY_CARD_AWAKE"), None);
+        assert_eq!(get("VICTORY_MOUSE"), None);
+        assert!(get("VICTORY_CONTROLS_FILE").is_some());
+        assert!(not_of_shaders("victory_log"));
+        assert!(!not_of_shaders("VICTORY_SOFT_VIEWS"));
+        // Without foxhound: as before.
+        s.foxhound = false;
+        let env = s.env();
+        assert!(env.iter().all(|(k, _)| k != "VICTORY_SOFT_VIEWS"));
+        assert!(env.iter().any(|(k, _)| k == "VICTORY_MOUSE"));
+    }
+}
+
+#[cfg(test)]
+mod upscale_tests {
+    use super::*;
+
+    fn get(e: &[(String, String)], k: &str) -> Option<String> {
+        e.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn fsr_modes_take_the_fidelityfx_path_on_series_s() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.console = Console::SeriesS;
+        s.output = "1280x720".into();
+        s.render_scale = 0.75;
+        s.upscaler = Upscaler::Fsr;
+        s.upscale_mode = UpscaleMode::Performance;
+        let e = s.env();
+        assert_eq!(get(&e, "VICTORY_FSR_PATH").as_deref(), Some("1"));
+        assert_eq!(get(&e, "VICTORY_DLSS_MODE").as_deref(), Some("performance"));
+        assert_eq!(get(&e, "VICTORY_OUTPUT").as_deref(), Some("1920x1080"));
+        assert_eq!(get(&e, "VICTORY_UPSCALER"), None);
+        assert_eq!(get(&e, "VICTORY_RENDER_SCALE"), None);
+    }
+
+    #[test]
+    fn fsr_frame_generation_brings_its_line_and_mode() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.thin = false;
+        s.framegen = FrameGen::Fsr;
+        s.upscale_mode = UpscaleMode::Balanced;
+        s.frame_rate = FrameRate::Fps40;
+        s.vram_limit_gb = 10;
+        let e = s.env();
+        assert_eq!(get(&e, "VICTORY_FRAMEGEN").as_deref(), Some("fsr"));
+        assert_eq!(get(&e, "VICTORY_ASYNC_SUBMIT").as_deref(), Some("1"));
+        assert_eq!(get(&e, "VICTORY_DLSS_MODE").as_deref(), Some("balanced"));
+        assert_eq!(get(&e, "VICTORY_FRAME_INTERVAL_MS").as_deref(), Some("25"));
+        assert_eq!(get(&e, "VICTORY_VRAM_BUDGET_MB").as_deref(), Some("10240"));
+    }
+
+    #[test]
+    fn own_upscaler_keeps_the_custom_output() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.console = Console::SeriesS;
+        s.output = "1280x720".into();
+        s.render_scale = 0.75;
+        let e = s.env();
+        assert_eq!(get(&e, "VICTORY_UPSCALER").as_deref(), Some("6"));
+        assert_eq!(get(&e, "VICTORY_FSR_PATH"), None);
+        assert_eq!(get(&e, "VICTORY_FRAMEGEN"), None);
+    }
+}

@@ -1,0 +1,83 @@
+<p align="center">
+  <img src="docs/vl3060/victory-launcher-3060-logo.png" alt="VIctory Launcher 3060" width="220">
+</p>
+
+<h1 align="center">VIctory Launcher 3060 · v2</h1>
+
+<p align="center"><b>Düşük sistemde akıcı oynatmak.</b><br>
+RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar, düzeltmeler ve kendi launcher'ımız.</p>
+
+<p align="center"><img src="docs/vl3060/launcher-ana-sayfa.png" alt="Launcher ana sayfa" width="760"></p>
+
+> **Yasal not:** Bu depoda hiçbir oyun dosyası, oyun kodu, anahtar ya da oyundan çıkarılmış veri yoktur. Yalnızca
+> çalıştırmaya yasal hakkın olan kendi kopyanla kullan. AMD FidelityFX DLL'leri de depoda değildir (aşağıya bak).
+> Tüm özgün kod **GPL-3.0-or-later** lisanslıdır ([LICENSE](LICENSE)).
+
+## Bu sürümde neler var (v2)
+
+Ayrıntılı liste: [GUNCELLEMELER.md](GUNCELLEMELER.md).
+
+- **Yeni katman tabanı:** [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound) (0.2.0-pre.4).
+  Sahne geçişinde donmayı önleyen yumuşak görünümler, daha ucuz tanımlayıcı eşitlemesi, oyun açıkken okunan
+  klavye/fare dosyası. v1'deki düzeltmelerimiz bu tabana taşındı.
+- **FSR Kare Üretimi (deneysel):** AMD FidelityFX Frame Generation'ı kendimiz ekledik; her ekran kartında çalışır
+  (RTX 3060 dahil). Ekrandaki FPS yaklaşık iki katına çıkar. `VICTORY_FRAMEGEN=fsr`.
+- **Yeni launcher tasarımı:** 80'ler Miami gecesi teması, sayfalara ayrılmış ayarlar, "Yeni altyapı" sayfası.
+- **Oyun içi menü (F1):** oyunun üstünde açılır; kamera/fare ve öncelik anında, görüntü ayarları tek tuşla yeniden
+  başlatınca uygulanır.
+- **v2.1: FSR / DLSS modları** (Yerel AA, Kalite, Dengeli, Performans, Ultra performans), FSR ya da DLSS kare
+  üretimi ve **foxhound'un ayarları** (pencere, kare hızı, yerel 1440p, kart belleği sınırı, öncelik, teşhis
+  derlemesi).
+
+<p align="center"><img src="docs/vl3060/launcher-grafik.png" alt="Grafik sayfası: FSR / DLSS modları" width="760"></p>
+<p align="center"><img src="docs/vl3060/oyun-ici-menu.png" alt="Oyun içi F1 menüsü" width="620"></p>
+
+## Klasörler
+
+| Klasör | İçerik |
+|---|---|
+| `apps/`, `crates/` | Katman (`victory.exe`): foxhound + bizim düzeltmeler + FSR kare üretimi |
+| `crates/victory-gpu/src/streamline/fsr.rs` | FSR kare üretimi |
+| `launcher-3060/` | Kendi launcher'ımız (Rust, egui) |
+| `launcher/` | foxhound'un kendi launcher'ı (C#), karşılaştırma için |
+| `docs/README-foxhound.md` | foxhound'un özgün açıklaması |
+
+## Derleme
+
+Gerekenler: Windows 10/11 x64, AVX2'li işlemci, Shader Model 6.6 ve mesh shader destekli D3D12 kartı, Rust araç
+zinciri (`rust-toolchain.toml`) ve MSVC C++ Build Tools.
+
+```powershell
+git clone -b v2 https://github.com/voyagotest/VIctory-Launcher-3060.git
+cd VIctory-Launcher-3060
+# Katman
+cargo build --release --locked -p victory --target-dir target/dist
+# Launcher
+cd launcher-3060
+cargo build --release
+```
+
+Sonra `target\dist\release\victory.exe` ile `launcher-3060\target\release\victory-launcher.exe`'yi aynı klasöre
+koy (launcher'ın adını `VIctory-Launcher.exe` yapabilirsin) ve launcher'ı aç. Oyun klasörü ve önbellek yolları
+otomatik bulunur.
+
+### FSR kare üretimi için
+
+[AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases) 2.x'i indir,
+`Kits/FidelityFX/signedbin/` içindeki `amd_fidelityfx_loader_dx12.dll` ve
+`amd_fidelityfx_framegeneration_dx12.dll` dosyalarını `victory.exe`'nin yanındaki `fsr\` klasörüne koy
+(başka yer için `VICTORY_FSR_DIR`). Sonra launcher'da **Yeni altyapı → FSR kare üretimini aç**.
+
+## Profiller
+
+| Profil | Ne için |
+|---|---|
+| Bu PC için | RTX 3060 / Ryzen 5 3500X / 16 GB'ta test edilen ayarlar (960×540 iç çözünürlük, küçük doku paketleri) |
+| RTX 4060 / i5-13400F | 8 GB kart, 32 GB RAM: Series S, FSR4 ile 1080p (henüz denenmedi) |
+| Orijinal (pareto) | Hiçbir şey değiştirilmeden |
+| Özel | Kendi ayarların |
+
+## Teşekkürler
+
+[Marvisak/VIctory](https://github.com/Marvisak/VIctory), [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound),
+[DoubleGhosty/cool_fox](https://github.com/DoubleGhosty/cool_fox) ve AMD FidelityFX SDK.
