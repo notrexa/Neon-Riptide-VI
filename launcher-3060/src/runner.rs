@@ -82,6 +82,9 @@ fn pump(
                     let text = strip_ansi(
                         String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']),
                     );
+                    if text.trim() == "victory-key F1" {
+                        crate::f1_arrived();
+                    }
                     if tx.send(Line { stream, text }).is_err() {
                         break;
                     }

@@ -15,7 +15,9 @@ RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar, düzeltmeler ve kendi laun
 
 ## Bu sürümde neler var (v2)
 
-Ayrıntılı liste: [GUNCELLEMELER.md](GUNCELLEMELER.md).
+Ayrıntılı liste: [GUNCELLEMELER.md](GUNCELLEMELER.md). Sistemin nasıl çalıştığı: [SISTEM.md](SISTEM.md).
+
+- **v2.2:** Series S'te FSR çökmesi giderildi (yalnızca Kalite), F1 menüsü launcher küçültülmüşken de açılıyor, VIctory-NVIDIA'dan gölgelendirici ve yüz düzeltmeleri, yoğun şehirde GPU takılmalarını kaldıran adım sınırı, 4 GB kart profili. Oyna artık oyunu hemen başlatıyor.
 
 - **Yeni katman tabanı:** [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound) (0.2.0-pre.4).
   Sahne geçişinde donmayı önleyen yumuşak görünümler, daha ucuz tanımlayıcı eşitlemesi, oyun açıkken okunan

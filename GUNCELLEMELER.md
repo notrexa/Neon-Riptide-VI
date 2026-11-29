@@ -1,5 +1,32 @@
 # Güncellemeler
 
+## v2.2 · 29 Kasım 2026
+
+### Çökme ve hata düzeltmeleri
+- **Series S'te FSR yalnızca Kalite:** oyunun FSR4'ü yalnızca 1280x720 sahneyi kabul ediyor; başka modda oyun kendini kapatıyordu. Launcher Series S'te her zaman Kalite gönderir, diğer modlar gri.
+- **F1 menüsü launcher küçültülmüşken de açılıyor:** F1, oyunun çıktısını okuyan iş parçacığında yakalanıyor. Launcher simge durumundaysa Windows üzerinden açılıyor; menü kapanınca yeniden küçülüyor. Her F1 kayda da yazılıyor.
+- **Eski teşhis derlemesi kullanılmıyor:** `victory-diag.exe`, `victory.exe`'den eskiyse launcher uyarır ve normal katmanı çalıştırır. Eski derlemede FSR ve F1 menüsü yoktu.
+
+### Katman
+- **Gölgelendirici düzeltmeleri** ([trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)'dan):
+  - `s_min` / `s_max` karşılaştırma bayrağını doğru ayarlıyor; arkalarındaki dallar artık yanlış tarafa gitmiyor.
+  - Bir programın sabit tablosu komutlarının bittiği yerden başlıyor.
+  - Yüz programları başlıktaki boyutun ötesindeki paylaşımlı belleği kullanabiliyor. Önceden bazı yüzlerin sadece göz ve dişleri çiziliyordu (`VICTORY_LDS_BOUNDS_EXEMPT`).
+- **Kart adım sınırı 12288 → 65536:** yoğun şehirde (karede 10 binden fazla çizim) 18–24 ms'lik GPU takılmalarını kaldırır.
+- **FSR kare üretimi:** arka tampon biçimi olarak ekran zincirinin kendi biçimi kullanılıyor; kendi durum satırı var.
+- **DLSS kare üretimi:** gösterilen kat sayısı `VICTORY_FRAMEGEN_X` ile 2–6 arası seçilebiliyor (2'den fazlası RTX 50 ister).
+
+### Launcher
+- **Oyna oyunu hemen başlatır:** gölgelendirici çevirme ve pipeline ısıtma artık yalnızca kendi düğmeleriyle, elle çalışır.
+- **Yeni profil:** "4 GB ekran kartı" (cool_fox'un 4 GB ayarları). Küçük kart tamponları, Port 1 ve 5 kapalı.
+- **Grafik sayfasına yeni ayarlar, ikisi de varsayılan kapalı:**
+  - **Yansıma tahmini:** araçları yeşil ya da mor gösterebiliyor.
+  - **Su ışığı:** açık suda siyah bloklar bırakıyor ve karede ~15 ms yiyor.
+- **DLSS kare üretimi kat sayısı seçimi.**
+
+### Belgeler
+- **[SISTEM.md](SISTEM.md):** sistemin nasıl çalıştığı; parçalar, akış, ayarlar, FSR, F1 menüsü, profiller, derleme ve sorun giderme.
+
 ## v2.1 · 28 Kasım 2026
 
 ### FSR / DLSS modları (Grafik sayfası, Yeni altyapı sayfası, F1 menüsü)

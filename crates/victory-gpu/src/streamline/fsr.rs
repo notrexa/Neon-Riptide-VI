@@ -246,6 +246,8 @@ struct Run {
     /// fixed address: the dispatch callback is given it.
     fg: Box<Ctx>,
     swap_chain: *mut c_void,
+    /// The swap chain's format, FidelityFX's back buffer format.
+    back_buffer_format: u32,
     frame_id: u64,
     last: Option<std::time::Instant>,
     /// Lists for the prepare pass, by turn, with the fence value each was
@@ -320,6 +322,7 @@ pub(crate) fn swap_chain(
             _swap: swap,
             fg: Box::new(std::ptr::null_mut()),
             swap_chain,
+            back_buffer_format: ffx_format(desc.Format),
             frame_id: 0,
             last: None,
             lists,
@@ -504,8 +507,8 @@ pub(super) fn present(frame: u64, planes: &Planes<'_>) {
         if camera.flags & plan::FFX_HIGH_DYNAMIC_RANGE != 0 {
             flags |= FG_HIGH_DYNAMIC_RANGE;
         }
-        // SAFETY: a live texture.
-        let format = unsafe { planes.base.0.GetDesc() }.Format;
+        // (The swap chain's own format: the generated frames are made in it.)
+        let format = run.back_buffer_format;
         let mut backend = CreateBackendDx12 { header: Header::new(CREATE_BACKEND_DX12), device: host.device.as_raw() };
         let mut version = CreateVersion { header: Header::new(CREATE_FRAMEGENERATION_VERSION), version: FRAMEGENERATION_VERSION };
         let mut create = CreateFrameGeneration {
@@ -513,7 +516,7 @@ pub(super) fn present(frame: u64, planes: &Planes<'_>) {
             flags,
             display: Dims { width: planes.size[0], height: planes.size[1] },
             max_render: Dims { width: camera.render[0].max(planes.size[0]), height: camera.render[1].max(planes.size[1]) },
-            back_buffer_format: ffx_format(format),
+            back_buffer_format: format,
         };
         version.header.next = std::ptr::from_mut(&mut backend.header);
         create.header.next = std::ptr::from_mut(&mut version.header);
@@ -524,7 +527,7 @@ pub(super) fn present(frame: u64, planes: &Planes<'_>) {
             flags = format_args!("{flags:#x}"),
             display = ?planes.size,
             render = ?camera.render,
-            back_buffer_format = format.0,
+            back_buffer_format = format,
             "FSR Frame Generation: context made"
         );
         if code != 0 {
@@ -638,5 +641,20 @@ pub(super) fn present(frame: u64, planes: &Planes<'_>) {
             motion_state = format_args!("{motion_state:#x}"),
             "FSR Frame Generation: first frame with depth and motion vectors"
         );
+    }
+}
+
+/// Where FSR Frame Generation stands, for the frame-rate line.
+pub(super) fn state() -> &'static str {
+    if FFX.get().is_none() {
+        return "the FidelityFX SDK is not loaded";
+    }
+    if !FG_READY.load(Acquire) {
+        return "off after an error, see above";
+    }
+    match RUN.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        None => "no interpolation swap chain",
+        Some(run) if run.fg.is_null() => "waiting for the title's first FidelityFX upscaling",
+        Some(_) => "running",
     }
 }

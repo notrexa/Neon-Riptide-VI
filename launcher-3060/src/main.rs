@@ -167,6 +167,18 @@ impl App {
             });
         }
         let (tx, rx) = channel();
+        // (VICTORY_LAUNCHER_MENU_PREVIEW=<seconds>: an F1 line as the game sends one, that
+        // late, to see the menu come up over a minimized launcher.)
+        if let Some(secs) = std::env::var("VICTORY_LAUNCHER_MENU_PREVIEW").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&s| s > 1) {
+            let tx = tx.clone();
+            let ctx = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(secs));
+                f1_arrived();
+                let _ = tx.send(Line { stream: Stream::Out, text: "victory-key F1".into() });
+                ctx.request_repaint();
+            });
+        }
         App {
             saved: s.clone(),
             s,
@@ -183,7 +195,7 @@ impl App {
             queue: VecDeque::new(),
             shader_stamp: None,
             // (VICTORY_LAUNCHER_MENU_PREVIEW=1: the in-game menu at once, to look at it.)
-            menu_open: std::env::var_os("VICTORY_LAUNCHER_MENU_PREVIEW").is_some(),
+            menu_open: std::env::var("VICTORY_LAUNCHER_MENU_PREVIEW").is_ok_and(|v| v == "1"),
             at_launch: None,
             restart: false,
             menu_frames: 0,
@@ -264,21 +276,12 @@ impl App {
         if self.running.is_some() {
             return;
         }
+        // Play starts the game at once. Shaders are translated as the game
+        // asks for them; "Shader'ları derle" and "Pipeline'ları ısıt" below
+        // still prepare them ahead when wanted.
         self.queue.clear();
         self.shader_stamp = None;
-        if self.s.foxhound {
-            let stamp = self.stamp();
-            let before = std::fs::read_to_string(self.stamp_path()).unwrap_or_default();
-            if before != stamp {
-                self.queue.push_back(Task::Shaders);
-                self.shader_stamp = Some(stamp);
-            }
-            self.queue.push_back(Task::Warm);
-        }
-        self.queue.push_back(Task::Play);
-        if let Some(first) = self.queue.pop_front() {
-            self.start(first, ctx);
-        }
+        self.start(Task::Play, ctx);
     }
 
     fn start(&mut self, task: Task, ctx: &egui::Context) {
@@ -390,6 +393,9 @@ impl App {
             // in-game menu opens or closes.
             if l.stream == Stream::Out && l.text.trim() == "victory-key F1" {
                 self.menu_open = !self.menu_open;
+                let what = if self.menu_open { "açılıyor" } else { "kapanıyor" };
+                self.push(Stream::Launcher, format!("F1: oyun menüsü {what}"));
+                ctx.request_repaint();
                 continue;
             }
             self.add_line(l);
@@ -488,7 +494,15 @@ impl eframe::App for App {
             .show(ui, |ui| self.center(ui));
 
         if self.menu_open {
-            self.game_menu(&ctx);
+            // A minimized launcher hides the windows it owns (the menu) on
+            // Windows, and runs no frames: `f1_arrived` brought it up from
+            // the reading thread; the menu opens on a frame where it is up.
+            if ctx.input(|i| i.viewport().minimized == Some(true)) {
+                show_launcher(true);
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            } else {
+                self.game_menu(&ctx);
+            }
         }
 
         if self.s != self.saved {
@@ -521,6 +535,7 @@ fn without_live(s: &Settings, like: &Settings) -> Settings {
     a.mouse_look = like.mouse_look;
     a.mouse_sens = like.mouse_sens;
     a.invert_y = like.invert_y;
+    a.keyboard = like.keyboard;
     a.above_normal_priority = like.above_normal_priority;
     a.high_priority = like.high_priority;
     a.profile = like.profile;
@@ -556,7 +571,7 @@ impl App {
         label(
             ui,
             "Büyütücü",
-            "Sahneyi küçük çizip çıkış boyutuna büyüten. FSR: oyunun kendi FidelityFX'i, seçilen modda (VICTORY_FSR_PATH). DLSS: NVIDIA, yalnızca Series X ve Streamline klasörüyle.",
+            "Sahneyi küçük çizip çıkış boyutuna büyüten. FSR: oyunun kendi FidelityFX'i, seçilen modda (VICTORY_FSR_PATH). DLSS: NVIDIA, Streamline klasörüyle (Series S'te de).",
         );
         ui.horizontal_wrapped(|ui| {
             changed |= segmented(ui, &mut s.upscaler, Upscaler::Own, "Oyunun kendi");
@@ -577,12 +592,30 @@ impl App {
                     .unwrap_or([3840.0, 2160.0])
             };
             label(ui, "Mod", "Sahnenin çıkışa oranı. Küçük sahne ekran kartına az iş, ama bu PC'de darboğaz çoğunlukla işlemci.");
+            // Series S: the title's FSR4 takes only Quality (other sizes end
+            // the game); its modes are shown, not offered.
+            let fixed = s.effective_mode() != s.upscale_mode || (s.console == Console::SeriesS && s.upscaler != Upscaler::Dlss);
             ui.horizontal_wrapped(|ui| {
                 for m in UpscaleMode::ALL {
-                    changed |= segmented(ui, &mut s.upscale_mode, m, m.title());
+                    let mut shown = s.effective_mode();
+                    let ok = !fixed || m == UpscaleMode::Quality;
+                    ui.add_enabled_ui(ok, |ui| {
+                        if fixed {
+                            segmented(ui, &mut shown, m, m.title());
+                        } else {
+                            changed |= segmented(ui, &mut s.upscale_mode, m, m.title());
+                        }
+                    });
                 }
             });
-            let k = s.upscale_mode.scale();
+            if fixed {
+                note(
+                    ui,
+                    WARN,
+                    "Series S: oyunun FSR4'ü yalnızca Kalite'yi (1280x720) kabul ediyor; başka modda oyun kendini kapatıyor. Daha küçük sahne için Series X ya da 'Oyunun kendi' + çözünürlük/iç ölçek kullan.",
+                );
+            }
+            let k = s.effective_mode().scale();
             note(
                 ui,
                 CYAN,
@@ -600,13 +633,21 @@ impl App {
         label(
             ui,
             "Kare üretimi",
-            "Her iki gerçek karenin arasına bir kare: ekrandaki FPS yaklaşık iki katı, tepki süresi aynı. FSR her kartta (RTX 3060 dahil); DLSS RTX 40 ve sonrası, DLSS açıkken.",
+            "Her iki gerçek karenin arasına bir kare: ekrandaki FPS yaklaşık iki katı, tepki süresi aynı. FSR her kartta (RTX 3060 dahil); DLSS, DLSS büyütücüyle; RTX 30'da MFG Unlocker ile.",
         );
         ui.horizontal_wrapped(|ui| {
             changed |= segmented(ui, &mut s.framegen, FrameGen::Off, "Kapalı");
             changed |= segmented(ui, &mut s.framegen, FrameGen::Fsr, "FSR");
             changed |= segmented(ui, &mut s.framegen, FrameGen::Dlss, "DLSS");
         });
+        if s.framegen == FrameGen::Dlss {
+            label(ui, "Kaç kat", "DLSS kare üretiminin ekrana verdiği kat: 2X = her gerçek kareye 1 ara kare, 6X = 5 ara kare. 2X üstü çoklu kare üretimi (MFG); RTX 30'da MFG Unlocker gerekir.");
+            ui.horizontal_wrapped(|ui| {
+                for x in 2..=6u32 {
+                    changed |= segmented(ui, &mut s.framegen_x, x, &format!("{x}X"));
+                }
+            });
+        }
         // What does not go together, and what is missing.
         if !s.foxhound && (s.upscaler != Upscaler::Own || s.framegen != FrameGen::Off) {
             note(ui, WARN, "Bunlar yalnızca foxhound katmanında çalışır (Yeni altyapı).");
@@ -614,8 +655,8 @@ impl App {
         if s.fidelityfx_path() && s.console == Console::SeriesS {
             note(ui, MUTED, "Series S: çıkış 1920x1080 FSR4 yoluna sabitlenir.");
         }
-        if (s.upscaler == Upscaler::Dlss || s.framegen == FrameGen::Dlss) && s.console == Console::SeriesS {
-            note(ui, ERR, "DLSS yalnızca Series X profilinde çalışır.");
+        if s.upscaler == Upscaler::Dlss && s.console == Console::SeriesS {
+            note(ui, MUTED, "Series S: oyunun FSR4'ü kabul ettiği boyutta kalır, büyütmeyi DLSS yapar; çıkış 1920x1080.");
         }
         if s.framegen == FrameGen::Dlss && s.upscaler != Upscaler::Dlss {
             note(ui, ERR, "DLSS kare üretimi DLSS büyütücüyle birlikte çalışır.");
@@ -757,8 +798,8 @@ impl App {
         ui.label(RichText::new("PROFİL").font(head(14.0)).color(CYAN));
         ui.add_space(6.0);
         let threads = self.threads();
-        ui.columns(4, |cols| {
-            for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Pareto, Profile::Custom].into_iter().enumerate() {
+        ui.columns(5, |cols| {
+            for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto, Profile::Custom].into_iter().enumerate() {
                 let ui = &mut cols[i];
                 let selected = self.s.profile == p;
                 let r = egui::Frame::new()
@@ -1018,6 +1059,12 @@ impl App {
         });
 
         section(ui, "Bellek ve işlemci (16 GB RAM)", |ui| {
+            changed |= toggle_row(
+                ui,
+                "Hız paketi (deneysel)",
+                "VIctory-NVIDIA'nın 6 çekirdekte ölçtüğü ayarlardan bu katmanda olanlar: kilitsiz sayfa hataları, Resizable BAR ile 512 MB kart penceresi (bu kartta açık), 128 KB'tan büyük tamponlar yazma-birleştirmeli. Bu PC'de ölçülmedi; açıp kapatarak karşılaştır (FAULT_UNLOCKED, WINDOWS_BAR_MB, WC_NO_BACK_MIN_KB).",
+                &mut self.s.perf_pack,
+            );
             changed |= count_row(
                 ui,
                 "Ekran kartı belleği sınırı (GB)",
@@ -1097,6 +1144,12 @@ impl App {
         }
         if tab == Tab::Controls {
         section(ui, "Klavye ve fare", |ui| {
+            changed |= toggle_row(
+                ui,
+                "Klavye ve fare",
+                "Kapalıyken klavye ve fare oyuna hiç gitmez, yalnızca gerçek gamepad oynar. Oyun açıkken de anında uygulanır (controls dosyası). F1 menüsü yine çalışır.",
+                &mut self.s.keyboard,
+            );
             changed |= toggle_row(
                 ui,
                 "Fareyle kamera",
@@ -1209,6 +1262,18 @@ impl App {
             );
             changed |= slider_row(ui, "Ortam ışığı", "VICTORY_AMBIENT", &mut self.s.ambient, 0.0..=2.0);
             changed |= slider_row(ui, "Hava ışığı", "VICTORY_AMBIENT_AIR", &mut self.s.ambient_air, 0.0..=3.0);
+            changed |= toggle_row(
+                ui,
+                "Yansıma tahmini",
+                "Işın izleme yerine tahmini yansımalar. Araçları yeşil ya da mor gösterebiliyor; kapalı önerilir (VICTORY_AMBIENT_SPECULAR).",
+                &mut self.s.reflection_estimate,
+            );
+            changed |= toggle_row(
+                ui,
+                "Su ışığı",
+                "Suyun derinlik ışığı. Bu kartta açık suda siyah bloklar bırakıyor ve karede ~15 ms yiyor; kapalıyken su daha koyu ve mavi (VICTORY_LEAVE_OUT).",
+                &mut self.s.water_light,
+            );
         });
 
         }
@@ -1225,7 +1290,7 @@ impl App {
                 &mut self.s.diag_build,
             );
             if self.s.diag_build && !self.s.emulator(&self.launcher_dir).ends_with("victory-diag.exe") {
-                note(ui, WARN, "victory-diag.exe bulunamadı: normal katman kullanılacak.");
+                note(ui, WARN, "victory-diag.exe yok ya da victory.exe'den eski (FSR ve F1 menüsü yok): normal katman kullanılacak.");
             }
             changed |= count_row(
                 ui,
@@ -1325,6 +1390,7 @@ impl App {
                     .on_hover_text("Oyundaki tüm gölgelendiricileri önceden çevirir. Bir kez, birkaç dakika. Oyun içi takılmayı azaltır.")
                     .clicked()
                 {
+                    self.shader_stamp = Some(self.stamp());
                     self.start(Task::Shaders, ctx);
                 }
                 if secondary(ui, "Pipeline'ları ısıt")
@@ -1394,8 +1460,14 @@ impl App {
             let vctx = ui.ctx().clone();
             // Taken to the front for its first frames (the game allowed it).
             self.menu_frames += 1;
-            if self.menu_frames < 8 {
+            if self.menu_frames < 30 {
                 vctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                // (Windows keeps the game in front with eframe's focus alone: the
+                // keys and the held cursor stayed the game's. The game allowed any
+                // process the front when it sent F1.)
+                if self.menu_frames % 5 == 1 {
+                    bring_to_front("VIctory · Oyun menüsü");
+                }
                 vctx.request_repaint();
             }
             if vctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::F1)) {
@@ -1422,6 +1494,7 @@ impl App {
                         ui.columns(2, |cols| {
                             let (l, r) = cols.split_at_mut(1);
                             feature_card(&mut l[0], "KAMERA VE FARE", "ANINDA", CYAN, |ui| {
+                                changed |= toggle_row(ui, "Klavye ve fare", "Kapalı: yalnızca gamepad.", &mut self.s.keyboard);
                                 changed |= toggle_row(ui, "Fareyle kamera", "Fare kamerayı çevirir; Alt basılıyken imleç serbest.", &mut self.s.mouse_look);
                                 changed |= slider_row(ui, "Hassasiyet", "Kameranın fareye tepkisi.", &mut self.s.mouse_sens, 0.25..=4.0);
                                 changed |= toggle_row(ui, "Y eksenini ters çevir", "Yukarı = aşağı bak.", &mut self.s.invert_y);
@@ -1464,6 +1537,10 @@ impl App {
         if close || restart || quit {
             self.menu_open = false;
             self.menu_frames = 0;
+            // The launcher goes back down if it was down: the game is in front again.
+            if ROOT_WAS_MINIMIZED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                show_launcher(false);
+            }
         }
         if restart {
             self.restart = true;
@@ -2006,4 +2083,99 @@ fn set_priority(child: &std::process::Child, s: &Settings) {
     };
     // SAFETY: the handle of a process we started and still hold.
     unsafe { SetPriorityClass(child.as_raw_handle(), class) };
+}
+
+/// Brings the launcher's own window up (restored, in front) or down
+/// (minimized) through Windows: found by its title.
+fn show_launcher(up: bool) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
+        fn ShowWindow(window: *mut std::ffi::c_void, how: i32) -> i32;
+        fn SetForegroundWindow(window: *mut std::ffi::c_void) -> i32;
+    }
+    const SW_MINIMIZE: i32 = 6;
+    const SW_RESTORE: i32 = 9;
+    let title: Vec<u16> = "VIctory-Launcher-3060".encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated title; the handle is used at once.
+    unsafe {
+        let window = FindWindowW(std::ptr::null(), title.as_ptr());
+        if window.is_null() {
+            return;
+        }
+        ShowWindow(window, if up { SW_RESTORE } else { SW_MINIMIZE });
+        if up {
+            SetForegroundWindow(window);
+        }
+    }
+}
+
+/// The launcher was minimized when F1 brought it up for the menu (it goes
+/// down again when the menu closes).
+static ROOT_WAS_MINIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// F1 came from the game (on the thread reading its output, which runs while
+/// the launcher's own frames stop because it is minimized): the launcher
+/// comes up, so that its frames run and the menu can show.
+pub fn f1_arrived() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
+        fn IsIconic(window: *mut std::ffi::c_void) -> i32;
+    }
+    let title: Vec<u16> = "VIctory-Launcher-3060".encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated title; the handle is used at once.
+    let minimized = unsafe {
+        let window = FindWindowW(std::ptr::null(), title.as_ptr());
+        !window.is_null() && IsIconic(window) != 0
+    };
+    if minimized {
+        ROOT_WAS_MINIMIZED.store(true, std::sync::atomic::Ordering::Relaxed);
+        show_launcher(true);
+    }
+}
+
+/// Puts the window with this title in front, with the keyboard (Windows'
+/// SetForegroundWindow, which the game allowed when it sent F1).
+fn bring_to_front(title: &str) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
+        fn ShowWindow(window: *mut std::ffi::c_void, how: i32) -> i32;
+        fn BringWindowToTop(window: *mut std::ffi::c_void) -> i32;
+        fn SetForegroundWindow(window: *mut std::ffi::c_void) -> i32;
+        fn SetFocus(window: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn ClipCursor(rect: *const std::ffi::c_void) -> i32;
+        fn GetForegroundWindow() -> *mut std::ffi::c_void;
+        fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, process: *mut u32) -> u32;
+        fn AttachThreadInput(attach: u32, to: u32, on: i32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    const SW_SHOW: i32 = 5;
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated title; the handle is used at once.
+    unsafe {
+        let window = FindWindowW(std::ptr::null(), title.as_ptr());
+        if window.is_null() {
+            return;
+        }
+        // Windows lets the thread that shares the front window's input take the
+        // front: joined to the game's input for the hand-over.
+        let front = GetForegroundWindow();
+        let theirs = if front.is_null() { 0 } else { GetWindowThreadProcessId(front, std::ptr::null_mut()) };
+        let ours = GetCurrentThreadId();
+        let joined = theirs != 0 && theirs != ours && AttachThreadInput(ours, theirs, 1) != 0;
+        ShowWindow(window, SW_SHOW);
+        BringWindowToTop(window);
+        SetForegroundWindow(window);
+        SetFocus(window);
+        if joined {
+            AttachThreadInput(ours, theirs, 0);
+        }
+        // The game holds the cursor in its window for mouse look: let it go.
+        ClipCursor(std::ptr::null());
+    }
 }

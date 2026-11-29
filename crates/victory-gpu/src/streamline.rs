@@ -1501,9 +1501,19 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         options.color_width = planes.size[0];
         options.color_height = planes.size[1];
         options.on_error_callback = Some(present_error);
+        // Frames generated after each real one (`VICTORY_FRAMEGEN_X`, the shown
+        // multiple: 2 to 6; DLSS multi frame generation above 2).
+        options.num_frames_to_generate = framegen_multiple() - 1;
         // SAFETY: filled options for viewport 0, on the presenting thread.
         let code = unsafe { set_options(&viewport, &options) };
-        tracing::info!(frame, on, code, result = abi::result_name(code), "DLSS Frame Generation switched");
+        tracing::info!(
+            frame,
+            on,
+            code,
+            result = abi::result_name(code),
+            multiple = options.num_frames_to_generate + 1,
+            "DLSS Frame Generation switched"
+        );
         if code == 0 {
             calls.framegen_on = on;
         }
@@ -1892,7 +1902,12 @@ pub(crate) fn line(frames: f64) {
             EVALUATED_ALL.load(Relaxed)
         );
     }
-    if plan.framegen {
+    if plan.asked.fsr {
+        tracing::info!(
+            "FSR Frame Generation: {on} presents with a frame generated before them, {off} without ({})",
+            fsr::state()
+        );
+    } else if plan.framegen {
         tracing::info!(
             "DLSS Frame Generation: {on} presents with it on, {off} off, {shown} frames shown by it (status {:#x}){}",
             FG_STATUS.load(Relaxed),
@@ -1931,4 +1946,16 @@ pub(crate) fn line(frames: f64) {
 /// for without `VICTORY_FSR_DIR`.
 fn fsr_beside_us() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("fsr"))).unwrap_or_else(|| PathBuf::from("fsr"))
+}
+
+/// `VICTORY_FRAMEGEN_X`: the multiple DLSS Frame Generation shows (2 = one
+/// generated frame after each real one, up to 6 = five); 2 if not set.
+fn framegen_multiple() -> u32 {
+    static X: OnceLock<u32> = OnceLock::new();
+    *X.get_or_init(|| {
+        std::env::var("VICTORY_FRAMEGEN_X")
+            .ok()
+            .and_then(|v| v.trim().trim_end_matches(['x', 'X']).parse::<u32>().ok())
+            .map_or(2, |x| x.clamp(2, 6))
+    })
 }

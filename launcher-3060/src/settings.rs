@@ -123,6 +123,8 @@ pub enum Profile {
     ThisPc,
     /// RTX 4060 (8 GB) / Intel i5-13400F (6P + 4E, 16 threads) / 32 GB DDR4.
     Rtx4060,
+    /// Any card with 4 GB of video memory (cool_fox's Play-VIctory-4GB.cmd).
+    Vram4,
     /// Exactly what `Play-VIctory.cmd pareto-residency` sets.
     Pareto,
     /// The user changed something.
@@ -134,6 +136,7 @@ impl Profile {
         match self {
             Profile::ThisPc => "Bu PC için",
             Profile::Rtx4060 => "RTX 4060 / i5-13400F",
+            Profile::Vram4 => "4 GB ekran kartı",
             Profile::Pareto => "Orijinal (pareto)",
             Profile::Custom => "Özel",
         }
@@ -142,6 +145,7 @@ impl Profile {
         match self {
             Profile::ThisPc => "RTX 3060 / Ryzen 5 3500X / 16 GB'ta test edilen ayarlar: 960×540 iç çözünürlük, küçük doku paketleri, normal öncelik, NVIDIA için güvenli yamalar.",
             Profile::Rtx4060 => "RTX 4060 (8 GB) / i5-13400F / 32 GB için: Series S, FSR4 ile 1080p, 8 GB kartta sorun çıkaran Port 1 kapalı, işler hızlı çekirdeklerde. Henüz o sistemde denenmedi.",
+            Profile::Vram4 => "4 GB belleği olan kartlar için (cool_fox'un 4 GB ayarları): Series S, 1280x720, küçük kart tamponları, Port 1 kapalı, dokular gerektikçe. Henüz denenmedi.",
             Profile::Pareto => "Play-VIctory.cmd'nin değerleri, hiçbir şey değiştirilmeden.",
             Profile::Custom => "Kendi ayarların. Bir değeri değiştirdiğinde buraya geçilir.",
         }
@@ -266,8 +270,27 @@ pub struct Settings {
     pub native_1440p: bool,
     /// victory-diag.exe beside the launcher (slower; F2 saves the frame).
     pub diag_build: bool,
+    /// VICTORY_AMBIENT_SPECULAR=1: stand-in reflections. Off: they gave whole
+    /// vehicles green or purple colours (VIctory-NVIDIA 0338ec6, 2026-11-28).
+    pub reflection_estimate: bool,
+    /// The water's tiled light programs run (VICTORY_WATER_LIGHT). Off, they are
+    /// left out: on a 32-lane card they left dark blocks on open water and cost
+    /// ~15 ms a frame (VIctory-NVIDIA 35c1560).
+    pub water_light: bool,
+    /// The switches of VIctory-NVIDIA's perf pack that this layer has: page faults
+    /// without the global lock (VICTORY_FAULT_UNLOCKED), 512 MB of windows in
+    /// card memory the CPU maps through Resizable BAR (VICTORY_WINDOWS_BAR_MB),
+    /// write-combined buffers from 128 KB (VICTORY_WC_NO_BACK_MIN_KB). Measured
+    /// there on a Ryzen 5 5500 / RTX 4060, not here.
+    pub perf_pack: bool,
+    /// DLSS Frame Generation's shown multiple, 2 to 6 (VICTORY_FRAMEGEN_X; above
+    /// 2 is multi frame generation).
+    pub framegen_x: u32,
     /// Camera up and down inverted (foxhound's controls file, read live).
     pub invert_y: bool,
+    /// The keyboard plays as a pad (foxhound's controls file; off: only a real
+    /// pad plays, the mouse too is off).
+    pub keyboard: bool,
 }
 
 impl Default for Settings {
@@ -323,7 +346,12 @@ impl Default for Settings {
             high_priority: false,
             native_1440p: false,
             diag_build: false,
+            reflection_estimate: false,
+            water_light: false,
+            perf_pack: false,
+            framegen_x: 2,
             invert_y: false,
+            keyboard: true,
         };
         s.apply_profile(Profile::ThisPc, 6);
         s
@@ -375,7 +403,7 @@ const FOXHOUND_FIXED: &[(&str, &str)] = &[
     ("VICTORY_SYNC_FINE", "1"),
     ("VICTORY_HEAP_SYNC_AT_SUBMIT", "1"),
     ("VICTORY_HELPER_PRIORITY", "1"),
-    ("VICTORY_AMBIENT_SPECULAR", "1"),
+    // (VICTORY_AMBIENT_SPECULAR: the reflection estimate, now a setting, off by default.)
     ("VICTORY_EARLY_DEPTH", "1"),
     ("VICTORY_LEAVE_OUT", "02384a60fda6f2d0,731a39171b568298"),
 ];
@@ -396,6 +424,13 @@ pub fn not_of_shaders(k: &str) -> bool {
 }
 
 /// foxhound's keyboard and mouse file (`VICTORY_CONTROLS_FILE`).
+/// The stand-in pad's functions as foxhound's controls file names them
+/// (`victory-hle` gameinput.rs `FUNCTIONS`).
+const PAD_FUNCTIONS: [&str; 24] = [
+    "menu", "view", "a", "b", "x", "y", "up", "down", "left", "right", "lb", "rb", "ls", "rs", "lt", "rt",
+    "move_up", "move_down", "move_left", "move_right", "look_up", "look_down", "look_left", "look_right",
+];
+
 pub fn controls_file() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
     Path::new(&base).join("VIctory").join("controls.txt")
@@ -521,6 +556,39 @@ impl Settings {
                 self.extra_env = String::new();
                 self.foxhound = true;
             }
+            Profile::Vram4 => {
+                // cool_fox Play-VIctory-4GB.cmd (2026-11-29): small buffers on the card,
+                // ports 1 and 5 off (8 GB NVIDIA cards already threw with port 1),
+                // texture levels only as held. Not tried here (an RTX 3060 has 12 GB).
+                self.console = Console::SeriesS;
+                self.above_normal_priority = false;
+                self.thin = false;
+                self.join_parts = false;
+                self.port_guard = true;
+                self.port_journal = true;
+                self.port_constants = false;
+                self.texture_guard = false;
+                self.library_store_later = true;
+                self.pipeline_no_wait = true;
+                self.ambient_constant = true;
+                self.texture_budget_mb = 0;
+                self.texture_stage_mb = 64;
+                self.no_driver_background = true;
+                self.card_awake = false;
+                self.output = "1280x720".into();
+                self.render_scale = 0.67;
+                self.upscaler = Upscaler::Own;
+                self.framegen = FrameGen::Off;
+                self.vram_limit_gb = 0;
+                let small = logical_cores <= 8;
+                self.pipeline_workers = if small { 2 } else { 0 };
+                self.thin_threads = if small { 2 } else { 0 };
+                self.pipeline_book = true;
+                self.shader_jobs = 0;
+                self.warm_jobs = if small { 4 } else { 0 };
+                self.extra_env = "VICTORY_CARD_BUFFERS_MB=256;VICTORY_CARD_BUFFERS_MIN_KB=4096;VICTORY_PORT_CBV=0".into();
+                self.foxhound = true;
+            }
             Profile::Custom => {}
         }
         self.profile = p;
@@ -530,12 +598,18 @@ impl Settings {
         if !self.emulator_path.trim().is_empty() {
             return PathBuf::from(self.emulator_path.trim());
         }
-        // The diagnostics build, when asked for and there.
+        // The diagnostics build, when asked for, there, and not older than the
+        // layer beside it (an old one lacks what the layer has: FSR, the F1 menu).
         if self.diag_build {
+            let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
             for dir in launcher_dir.ancestors().take(5) {
                 let p = dir.join("victory-diag.exe");
                 if p.exists() {
-                    return p;
+                    let main = modified(&dir.join("victory.exe"));
+                    if main.is_none() || modified(&p) >= main {
+                        return p;
+                    }
+                    break;
                 }
             }
         }
@@ -674,7 +748,7 @@ impl Settings {
                 e.retain(|(name, _)| name != k);
                 e.push((k.to_string(), v.to_string()));
             };
-            let mode = self.upscale_mode.env();
+            let mode = self.effective_mode().env();
             match self.upscaler {
                 Upscaler::Own => {}
                 Upscaler::Fsr => {
@@ -689,10 +763,19 @@ impl Settings {
                     }
                 }
             }
+            if self.framegen != FrameGen::Off {
+                // Frame generation's state and counts are info lines: kept in the
+                // log whatever its level.
+                let level = self.log_level.clone();
+                set("VICTORY_LOG", &format!("{level},victory_gpu::streamline=info,victory_gpu::host=info,victory_hle::modules::fidelityfx=info"));
+            }
             match self.framegen {
                 FrameGen::Off => {}
                 FrameGen::Fsr => set("VICTORY_FRAMEGEN", "fsr"),
-                FrameGen::Dlss => set("VICTORY_FRAMEGEN", "1"),
+                FrameGen::Dlss => {
+                    set("VICTORY_FRAMEGEN", "1");
+                    set("VICTORY_FRAMEGEN_X", &self.framegen_x.clamp(2, 6).to_string());
+                }
             }
             if self.framegen != FrameGen::Off {
                 // The scene's scale on the FidelityFX path, and the line of
@@ -703,6 +786,19 @@ impl Settings {
                 }
             }
             set("VICTORY_DISPLAY", self.display.env());
+            if self.perf_pack {
+                set("VICTORY_FAULT_UNLOCKED", "1");
+                set("VICTORY_WINDOWS_BAR_MB", "512");
+                set("VICTORY_WC_NO_BACK_MIN_KB", "128");
+            }
+            if self.reflection_estimate {
+                set("VICTORY_AMBIENT_SPECULAR", "1");
+            }
+            if !self.water_light {
+                // water_shading:CS_TransmissionVolumetrics_Tiled and _Tiled_LocalLights.
+                let base = FOXHOUND_FIXED.iter().find(|(k, _)| *k == "VICTORY_LEAVE_OUT").map_or("", |(_, v)| *v);
+                set("VICTORY_LEAVE_OUT", &format!("{base},5dc3b25986622949,6f225b641c5b0708"));
+            }
             if self.vram_limit_gb > 0 {
                 set("VICTORY_VRAM_BUDGET_MB", &(self.vram_limit_gb * 1024).to_string());
             }
@@ -739,10 +835,24 @@ impl Settings {
         s
     }
 
+
+    /// The mode the run gets: on Series S the title's shipped FSR4 tables
+    /// take only a 1280x720 scene of the 1920x1080 output ("maxRenderSize
+    /// must be 1280x720 ... received 640x360", then the title ends itself;
+    /// 2026-11-28), so every FidelityFX-path mode there is Quality.
+    pub fn effective_mode(&self) -> UpscaleMode {
+        if self.console == Console::SeriesS && self.upscaler != Upscaler::Dlss {
+            UpscaleMode::Quality
+        } else {
+            self.upscale_mode
+        }
+    }
     /// Whether the title renders through its FidelityFX path (an FSR mode or
     /// FSR Frame Generation, foxhound layer).
     pub fn fidelityfx_path(&self) -> bool {
-        self.foxhound && (self.upscaler == Upscaler::Fsr || self.framegen == FrameGen::Fsr)
+        // (DLSS too: on Series S the layer keeps the title's FSR4 context at the
+        // sizes it accepts and DLSS upscales to the 1920x1080 output.)
+        self.foxhound && (self.upscaler != Upscaler::Own || self.framegen == FrameGen::Fsr)
     }
 
     /// Writes foxhound's controls file from the mouse settings: the keys
@@ -753,12 +863,19 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = format!(
+        let mut text = format!(
             "mouse {}\nsensitivity {:.2}\ninvert_y {}\n",
-            if self.mouse_look { 1 } else { 0 },
+            if self.mouse_look && self.keyboard { 1 } else { 0 },
             self.mouse_sens,
             if self.invert_y { 1 } else { 0 }
         );
+        // Keyboard off: every function of the stand-in pad gets no keys
+        // (mouse buttons are keys there too); only a real pad plays.
+        if !self.keyboard {
+            for name in PAD_FUNCTIONS {
+                text.push_str(&format!("{name} 0 0\n"));
+            }
+        }
         if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
             std::fs::write(&path, text)?;
         }
@@ -898,7 +1015,8 @@ mod upscale_tests {
         s.upscale_mode = UpscaleMode::Performance;
         let e = s.env();
         assert_eq!(get(&e, "VICTORY_FSR_PATH").as_deref(), Some("1"));
-        assert_eq!(get(&e, "VICTORY_DLSS_MODE").as_deref(), Some("performance"));
+        // Series S: the title's FSR4 takes only Quality.
+        assert_eq!(get(&e, "VICTORY_DLSS_MODE").as_deref(), Some("quality"));
         assert_eq!(get(&e, "VICTORY_OUTPUT").as_deref(), Some("1920x1080"));
         assert_eq!(get(&e, "VICTORY_UPSCALER"), None);
         assert_eq!(get(&e, "VICTORY_RENDER_SCALE"), None);
@@ -916,7 +1034,7 @@ mod upscale_tests {
         let e = s.env();
         assert_eq!(get(&e, "VICTORY_FRAMEGEN").as_deref(), Some("fsr"));
         assert_eq!(get(&e, "VICTORY_ASYNC_SUBMIT").as_deref(), Some("1"));
-        assert_eq!(get(&e, "VICTORY_DLSS_MODE").as_deref(), Some("balanced"));
+        assert_eq!(get(&e, "VICTORY_DLSS_MODE").as_deref(), Some(if s.console == Console::SeriesS { "quality" } else { "balanced" }));
         assert_eq!(get(&e, "VICTORY_FRAME_INTERVAL_MS").as_deref(), Some("25"));
         assert_eq!(get(&e, "VICTORY_VRAM_BUDGET_MB").as_deref(), Some("10240"));
     }
@@ -934,3 +1052,63 @@ mod upscale_tests {
         assert_eq!(get(&e, "VICTORY_FRAMEGEN"), None);
     }
 }
+
+#[cfg(test)]
+mod series_x_modes {
+    use super::*;
+
+    #[test]
+    fn series_x_keeps_the_chosen_mode() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.console = Console::SeriesX;
+        s.upscaler = Upscaler::Fsr;
+        s.upscale_mode = UpscaleMode::Performance;
+        let e = s.env();
+        assert!(e.iter().any(|(k, v)| k == "VICTORY_DLSS_MODE" && v == "performance"));
+    }
+}
+
+#[cfg(test)]
+mod vram4_tests {
+    use super::*;
+
+    #[test]
+    fn the_4_gb_profile_keeps_the_card_buffers_small() {
+        let mut s = Settings::default();
+        s.apply_profile(Profile::Vram4, 6);
+        let e = s.env();
+        let last = |k: &str| e.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(last("VICTORY_CARD_BUFFERS_MB"), Some("256"));
+        assert_eq!(last("VICTORY_CARD_BUFFERS_MIN_KB"), Some("4096"));
+        assert_eq!(last("VICTORY_PORT_CONSTANTS"), Some("0"));
+        assert_eq!(last("VICTORY_UPSCALER"), Some("6"));
+        assert_eq!(last("VICTORY_CARD_AWAKE"), None);
+    }
+}
+
+#[cfg(test)]
+mod dlss_series_s_tests {
+    use super::*;
+
+    #[test]
+    fn dlss_on_series_s_keeps_the_chosen_mode_and_the_1080p_output() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.console = Console::SeriesS;
+        s.output = "1280x720".into();
+        s.render_scale = 0.75;
+        s.upscaler = Upscaler::Dlss;
+        s.upscale_mode = UpscaleMode::Performance;
+        s.streamline_dir = r"C:\sl\bin\x64".into();
+        let e = s.env();
+        let last = |k: &str| e.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(last("VICTORY_DLSS"), Some("1"));
+        assert_eq!(last("VICTORY_DLSS_MODE"), Some("performance"));
+        assert_eq!(last("VICTORY_OUTPUT"), Some("1920x1080"));
+        assert_eq!(last("VICTORY_STREAMLINE_DIR"), Some(r"C:\sl\bin\x64"));
+        assert_eq!(last("VICTORY_UPSCALER"), None);
+        assert_eq!(last("VICTORY_RENDER_SCALE"), None);
+    }
+}
+

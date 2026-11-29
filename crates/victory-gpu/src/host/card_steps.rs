@@ -215,8 +215,11 @@ const BEHIND_PLACED: &str = "a copy at its place in a list writes what it reads,
 /// may do this way (each place read once, however many fills take it).
 const BETWEEN: u64 = 4 << 20;
 
-/// The most steps of a submission done this way.
-const MOST: usize = 12288;
+/// The most steps of a submission done this way. 12288 refused whole
+/// submissions in a dense city (10k+ draws), each a stall of 18-24.5 ms on the
+/// card ("too many steps depend on it"); 65536 takes them (a VIctory-NVIDIA
+/// perf-pack measurement on an RTX 4060 / Ryzen 5 5500, 2026-11-29).
+const MOST: usize = 65536;
 
 /// How a fill's bytes get where its list reads them, if the card brings
 /// them.
