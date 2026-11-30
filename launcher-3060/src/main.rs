@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use hw::Hardware;
 use runner::{Line, Stream, Task};
-use settings::{Console, Display, FrameGen, FrameRate, Profile, Settings, UpscaleMode, Upscaler};
+use settings::{Console, Display, FrameGen, FrameRate, Layer, Profile, RebarWindows, SavedProfile, Settings, UpscaleMode, Upscaler};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -45,6 +45,7 @@ const LOG_MAX: usize = 5000;
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Home,
+    Profiles,
     Graphics,
     Performance,
     Controls,
@@ -53,11 +54,12 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [Tab::Home, Tab::Graphics, Tab::Performance, Tab::Controls, Tab::New, Tab::Log];
+    const ALL: [Tab; 7] = [Tab::Home, Tab::Profiles, Tab::Graphics, Tab::Performance, Tab::Controls, Tab::New, Tab::Log];
 
     fn label(self) -> &'static str {
         match self {
             Tab::Home => "Ana sayfa",
+            Tab::Profiles => "Profiller",
             Tab::Graphics => "Grafik",
             Tab::Performance => "Performans",
             Tab::Controls => "Kontroller",
@@ -68,7 +70,8 @@ impl Tab {
 
     fn blurb(self) -> &'static str {
         match self {
-            Tab::Home => "Profil, oyun ve donanım",
+            Tab::Home => "Oyun ve donanım",
+            Tab::Profiles => "Hazır ve kayıtlı ayarlar",
             Tab::Graphics => "Çözünürlük ve ışık",
             Tab::Performance => "İşlemci, doku, bellek",
             Tab::Controls => "Klavye, fare, F1 menüsü",
@@ -111,6 +114,11 @@ struct App {
     restart: bool,
     /// Frames the in-game menu has been shown (it takes the front at first).
     menu_frames: u32,
+    /// The user's saved profiles (profiller.json), the name typed to save one,
+    /// and the one whose delete waits for a second click.
+    profiles: Vec<SavedProfile>,
+    profile_name: String,
+    confirm_delete: Option<usize>,
 }
 
 fn main() -> eframe::Result {
@@ -120,13 +128,13 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: viewport
-            .with_title("VIctory-Launcher-3060")
+            .with_title("Neon Riptide VI")
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([980.0, 640.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "VIctory Launcher",
+        "Neon Riptide VI",
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
@@ -166,6 +174,7 @@ impl App {
                 ctx.request_repaint();
             });
         }
+        let profiles = settings::load_profiles(&settings_path.with_file_name("profiller.json"));
         let (tx, rx) = channel();
         // (VICTORY_LAUNCHER_MENU_PREVIEW=<seconds>: an F1 line as the game sends one, that
         // late, to see the menu come up over a minimized launcher.)
@@ -199,6 +208,9 @@ impl App {
             at_launch: None,
             restart: false,
             menu_frames: 0,
+            profiles,
+            profile_name: String::new(),
+            confirm_delete: None,
             status: "Hazır".into(),
         }
     }
@@ -265,8 +277,16 @@ impl App {
         format!("{len} {time} {} {}", self.s.game_dir.trim(), parts.join(" "))
     }
 
+    /// The folder of the settings file (the one holding victory.exe): the run's
+    /// logs and the shaders' stamp go there, also when the launcher itself
+    /// sits in a folder below it (Launcher, away from DLL mods beside the
+    /// game's layer).
+    fn base_dir(&self) -> PathBuf {
+        self.settings_path.parent().map_or_else(|| self.launcher_dir.clone(), |p| p.to_path_buf())
+    }
+
     fn stamp_path(&self) -> PathBuf {
-        self.launcher_dir.join("hazirlik.txt")
+        self.base_dir().join("hazirlik.txt")
     }
 
     /// Play: with foxhound, the shaders are translated when the layer or a
@@ -276,12 +296,26 @@ impl App {
         if self.running.is_some() {
             return;
         }
-        // Play starts the game at once. Shaders are translated as the game
-        // asks for them; "Shader'ları derle" and "Pipeline'ları ısıt" below
-        // still prepare them ahead when wanted.
+        // Play starts the game at once, unless the layer or a switch that
+        // shaders depend on changed since the last translation: then the
+        // shaders the earlier runs met are translated first (once), or the
+        // game would translate thousands of them while playing and stutter.
+        // Pipelines are not warmed here ("Pipeline'ları ısıt" still does).
         self.queue.clear();
         self.shader_stamp = None;
-        self.start(Task::Play, ctx);
+        let stamp = self.stamp();
+        let done = std::fs::read_to_string(self.stamp_path()).unwrap_or_default();
+        if self.s.foxhound && done.trim() != stamp.trim() {
+            self.push(
+                Stream::Launcher,
+                "⟳ Katman ya da ayar değişti: takılma olmasın diye shader'lar önce bir kez çevriliyor, sonra oyun açılacak.".to_string(),
+            );
+            self.shader_stamp = Some(stamp);
+            self.queue.push_back(Task::Play);
+            self.start(Task::Shaders, ctx);
+        } else {
+            self.start(Task::Play, ctx);
+        }
     }
 
     fn start(&mut self, task: Task, ctx: &egui::Context) {
@@ -329,6 +363,28 @@ impl App {
             }
         }
         let mut env = self.s.env();
+        // Frame generation mods kept as plain DLLs beside the layer (not as winmm.dll,
+        // which Windows would load into this launcher too and break its window): the
+        // game loads them itself (VICTORY_PRELOAD_DLLS).
+        if task == Task::Play
+            && let Some(dir) = emu.parent()
+        {
+            let mods: Vec<String> = ["MFGUnlocker.dll"]
+                .iter()
+                .map(|n| dir.join(n))
+                .filter(|p| p.is_file())
+                .map(|p| p.display().to_string())
+                .collect();
+            if !mods.is_empty() {
+                // VIctory-NVIDIA names its one mod VICTORY_MFG_UNLOCKER_DLL.
+                let key = if self.s.layer.nvidia_based() { "VICTORY_MFG_UNLOCKER_DLL" } else { "VICTORY_PRELOAD_DLLS" };
+                env.push((key.into(), mods.join(";")));
+            }
+            // VIctory-NVIDIA's FSR frame generation reads AMD's DLLs from this folder.
+            if self.s.layer.nvidia_based() && dir.join("fsr").is_dir() {
+                env.push(("VICTORY_FIDELITYFX_DIR".into(), dir.join("fsr").display().to_string()));
+            }
+        }
         if self.s.foxhound {
             // The tools cannot ask the card as a run does: NVIDIA cards run
             // waves of 32 lanes (as foxhound's launcher tells them).
@@ -339,8 +395,8 @@ impl App {
         }
         // Every run writes its full output next to the launcher; the run
         // before is kept as onceki-calistirma.log.
-        let log = self.launcher_dir.join("son-calistirma.log");
-        let _ = std::fs::rename(&log, self.launcher_dir.join("onceki-calistirma.log"));
+        let log = self.base_dir().join("son-calistirma.log");
+        let _ = std::fs::rename(&log, self.base_dir().join("onceki-calistirma.log"));
         self.logfile = std::fs::File::create(log).ok();
         self.push(Stream::Launcher, "────────────────────────────────────────");
         self.push(
@@ -454,6 +510,9 @@ impl App {
     }
 
     fn mark_custom(&mut self, changed: bool) {
+        if changed {
+            self.s.active_saved.clear();
+        }
         if changed && self.s.profile != Profile::Custom {
             self.s.profile = Profile::Custom;
         }
@@ -706,15 +765,15 @@ impl App {
 
         // The name, in neon.
         let at = egui::pos2(rect.left() + 26.0, rect.top() + 20.0);
-        neon_text(&p, at, "VIctory", 46.0, ACCENT);
+        neon_text(&p, at, "Neon Riptide", 46.0, ACCENT);
         let w = p
-            .layout_no_wrap("VIctory".into(), head(46.0), TEXT)
+            .layout_no_wrap("Neon Riptide".into(), head(46.0), TEXT)
             .size()
             .x;
         p.text(
             egui::pos2(at.x + w + 14.0, at.y + 10.0),
             egui::Align2::LEFT_TOP,
-            "LAUNCHER · 3060",
+            "VI · LAUNCHER",
             head(20.0),
             CYAN,
         );
@@ -767,7 +826,7 @@ impl App {
             let profile = self.s.profile.title();
             ui.label(RichText::new(format!("Profil: {profile}")).size(12.5).color(MUTED));
             ui.label(
-                RichText::new(if self.s.foxhound { "Katman: foxhound + bizim yamalar" } else { "Katman: cool_fox" })
+                RichText::new(if self.s.layer == Layer::Both { "Katman: ikisi bir arada" } else if self.s.layer == Layer::Nvidia { "Katman: VIctory-NVIDIA" } else if self.s.foxhound { "Katman: foxhound + bizim yamalar" } else { "Katman: cool_fox" })
                     .size(12.5)
                     .color(MUTED),
             );
@@ -788,42 +847,199 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| match tab {
                 Tab::Home => self.home(ui),
+                Tab::Profiles => self.profiles_page(ui),
                 Tab::New => self.new_features(ui),
                 _ => self.settings_ui(ui, tab),
             });
     }
 
-    fn home(&mut self, ui: &mut egui::Ui) {
-        // Profiles
-        ui.label(RichText::new("PROFİL").font(head(14.0)).color(CYAN));
-        ui.add_space(6.0);
+    /// Profiles: the ready ones, the user's own saved ones (load, overwrite,
+    /// delete), saving the current settings under a name, and the settings
+    /// that matter most, changeable here.
+    fn profiles_page(&mut self, ui: &mut egui::Ui) {
         let threads = self.threads();
-        ui.columns(5, |cols| {
-            for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto, Profile::Custom].into_iter().enumerate() {
+        // Ready profiles.
+        ui.label(RichText::new("HAZIR PROFİLLER").font(head(14.0)).color(CYAN));
+        ui.add_space(6.0);
+        ui.columns(4, |cols| {
+            for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto].into_iter().enumerate() {
                 let ui = &mut cols[i];
                 let selected = self.s.profile == p;
-                let r = egui::Frame::new()
-                    .fill(if selected { ACCENT_DIM } else { CARD })
-                    .stroke(Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { ACCENT } else { BORDER }))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(Margin::same(14))
-                    .show(ui, |ui| {
-                        ui.set_min_height(112.0);
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(p.title()).font(head(17.0)).color(if selected { ACCENT } else { TEXT }));
-                        ui.add_space(2.0);
-                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                            ui.add(egui::Label::new(RichText::new(p.blurb()).size(12.5).color(MUTED)).wrap());
-                        });
-                    })
-                    .response
-                    .interact(egui::Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if r.clicked() && p != Profile::Custom {
+                let r = profile_card(ui, p.title(), p.blurb(), selected);
+                if r.clicked() {
                     self.s.apply_profile(p, threads);
+                    self.s.active_saved.clear();
                 }
             }
         });
+        ui.add_space(16.0);
+
+        // Saved profiles.
+        ui.label(RichText::new("KAYITLI PROFİLLERİM").font(head(14.0)).color(CYAN));
+        ui.add_space(6.0);
+        let path = self.profiles_path();
+        let mut changed_list = false;
+        if self.profiles.is_empty() {
+            note(ui, MUTED, "Henüz kayıtlı profil yok. Ayarları yapıp aşağıdan bir adla kaydet.");
+        }
+        let mut load: Option<usize> = None;
+        let mut overwrite: Option<usize> = None;
+        let mut delete: Option<usize> = None;
+        for (i, p) in self.profiles.iter().enumerate() {
+            let active = self.s.active_saved == p.name;
+            egui::Frame::new()
+                .fill(if active { ACCENT_DIM } else { CARD })
+                .stroke(Stroke::new(if active { 2.0 } else { 1.0 }, if active { ACCENT } else { BORDER }))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width((ui.available_width() - 330.0).max(200.0));
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&p.name).font(head(17.0)).color(if active { ACCENT } else { TEXT }));
+                                if active {
+                                    badge_chip(ui, "KULLANILIYOR", ACCENT);
+                                }
+                            });
+                            ui.add(egui::Label::new(RichText::new(p.settings.summary()).size(12.5).color(MUTED)).wrap());
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let asking = self.confirm_delete == Some(i);
+                            if neon_button(ui, if asking { "Emin misin? Sil" } else { "Sil" }, ERR, if asking { 140.0 } else { 70.0 }).clicked() {
+                                if asking {
+                                    delete = Some(i);
+                                } else {
+                                    self.confirm_delete = Some(i);
+                                }
+                            }
+                            if neon_button(ui, "Üzerine kaydet", SUNSET, 140.0)
+                                .on_hover_text("Bu profili şu anki ayarlarla değiştirir.")
+                                .clicked()
+                            {
+                                overwrite = Some(i);
+                            }
+                            if neon_button(ui, "Yükle", CYAN, 90.0).clicked() {
+                                load = Some(i);
+                            }
+                        });
+                    });
+                });
+            ui.add_space(8.0);
+        }
+        if let Some(i) = load {
+            self.s = self.profiles[i].applied_to(&self.s);
+            self.confirm_delete = None;
+        }
+        if let Some(i) = overwrite {
+            let name = self.profiles[i].name.clone();
+            self.profiles[i] = SavedProfile::new(&name, &self.s);
+            self.s.active_saved = name;
+            self.confirm_delete = None;
+            changed_list = true;
+        }
+        if let Some(i) = delete {
+            let gone = self.profiles.remove(i);
+            if self.s.active_saved == gone.name {
+                self.s.active_saved.clear();
+            }
+            self.confirm_delete = None;
+            changed_list = true;
+        }
+
+        // Save the current settings.
+        ui.add_space(4.0);
+        card(ui, "Şu anki ayarları kaydet", |ui| {
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 130.0;
+                ui.add_sized([w, 34.0], egui::TextEdit::singleline(&mut self.profile_name).hint_text("Profil adı (ör. Gece, FSR deneme)"));
+                let name = self.profile_name.trim().to_string();
+                if ui.add_enabled(!name.is_empty(), neon("Kaydet", GOOD, 120.0)).clicked() {
+                    let p = SavedProfile::new(&name, &self.s);
+                    match self.profiles.iter().position(|q| q.name.eq_ignore_ascii_case(&name)) {
+                        Some(at) => self.profiles[at] = p,
+                        None => self.profiles.push(p),
+                    }
+                    self.s.active_saved = name;
+                    self.profile_name.clear();
+                    changed_list = true;
+                }
+            });
+            note(ui, MUTED, "Aynı adla kaydedersen eskisinin üzerine yazar. Oyun ve katman klasörleri profile girmez; yüklerken mevcutları korunur.");
+        });
+        if changed_list && let Err(e) = settings::save_profiles(&path, &self.profiles) {
+            self.push(Stream::Launcher, format!("✖ Profiller kaydedilemedi: {e}"));
+        }
+        ui.add_space(14.0);
+
+        // The settings that matter most, here.
+        let mut changed = false;
+        section(ui, "Hızlı ayarlar", |ui| {
+            row(ui, "Konsol", "Series S daha hafif; bu PC için önerilen.", |ui| {
+                ui.horizontal(|ui| {
+                    changed |= segmented(ui, &mut self.s.console, Console::SeriesX, "Series X");
+                    changed |= segmented(ui, &mut self.s.console, Console::SeriesS, "Series S");
+                });
+            });
+            row(ui, "Katman", "Oyunu hangi katman çalıştırsın.", |ui| {
+                ui.horizontal(|ui| {
+                    changed |= segmented(ui, &mut self.s.layer, Layer::Both, "İkisi bir arada");
+                    changed |= segmented(ui, &mut self.s.layer, Layer::Nvidia, "VIctory-NVIDIA");
+                    changed |= segmented(ui, &mut self.s.layer, Layer::Ours, "Bizim");
+                });
+            });
+            row(ui, "Çözünürlük", "Series S'te özel çözünürlük oyunun kendi büyütücüsüyle çizilir.", |ui| {
+                let label = if self.s.output.is_empty() { "Oyunun kendi".to_string() } else { self.s.output.clone() };
+                egui::ComboBox::from_id_salt("quick_output").selected_text(label).show_ui(ui, |ui| {
+                    for (v, l) in [("1280x720", "1280x720"), ("1664x936", "1664x936"), ("1920x1080", "1920x1080"), ("2560x1440", "2560x1440"), ("", "Oyunun kendi")] {
+                        changed |= ui.selectable_value(&mut self.s.output, v.to_string(), l).changed();
+                    }
+                });
+            });
+            row(ui, "Kare üretimi", "Ekrandaki FPS yaklaşık iki katı.", |ui| {
+                ui.horizontal(|ui| {
+                    changed |= segmented(ui, &mut self.s.framegen, FrameGen::Dlss, "DLSS");
+                    changed |= segmented(ui, &mut self.s.framegen, FrameGen::Fsr, "FSR");
+                    changed |= segmented(ui, &mut self.s.framegen, FrameGen::Off, "Kapalı");
+                });
+            });
+            let mut stage = self.s.texture_stage_mb / 64;
+            if count_row(ui, "Kare başına doku (×64 MB)", "Bu PC'de 2 (128 MB) test edildi. 0 = katmanın kendi.", &mut stage, 0..=8) {
+                self.s.texture_stage_mb = stage * 64;
+                changed = true;
+            }
+            changed |= slider_row(ui, "Ortam ışığı", "Karanlık yerlerin aydınlığı.", &mut self.s.ambient, 0.0..=2.0);
+            note(ui, MUTED, "Diğer ayarlar Grafik, Performans ve Kontroller sayfalarında; hepsi kaydedilen profile girer.");
+        });
+        self.mark_custom(changed);
+    }
+
+    fn profiles_path(&self) -> PathBuf {
+        self.settings_path.with_file_name("profiller.json")
+    }
+
+    fn home(&mut self, ui: &mut egui::Ui) {
+        // The profile in use; profiles are chosen and saved on their own page.
+        egui::Frame::new()
+            .fill(CARD)
+            .stroke(Stroke::new(1.0, BORDER))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::same(14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let name = if self.s.active_saved.is_empty() { self.s.profile.title().to_string() } else { self.s.active_saved.clone() };
+                    ui.label(RichText::new("PROFİL").font(head(14.0)).color(CYAN));
+                    ui.label(RichText::new(name).font(head(18.0)).color(ACCENT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if neon_button(ui, "Profilleri aç", CYAN, 150.0).clicked() {
+                            self.tab = Tab::Profiles;
+                        }
+                    });
+                });
+                note(ui, MUTED, &self.s.summary());
+            });
         ui.add_space(16.0);
 
         ui.columns(2, |cols| {
@@ -930,6 +1146,30 @@ impl App {
         let mut changed = false;
         feature_card(ui, "FSR / DLSS: BÜYÜTME VE KARE ÜRETİMİ", "DENEYSEL", SUNSET, |ui| {
             changed |= self.upscale_ui(ui, false);
+        });
+        ui.add_space(12.0);
+        feature_card(ui, "OYUNU ÇALIŞTIRAN KATMAN", "SEÇ", CYAN, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                changed |= segmented(ui, &mut self.s.layer, Layer::Ours, "Bizim (foxhound)");
+                changed |= segmented(ui, &mut self.s.layer, Layer::Nvidia, "VIctory-NVIDIA");
+                changed |= segmented(ui, &mut self.s.layer, Layer::Both, "İkisi bir arada");
+            });
+            ui.add_space(4.0);
+            match self.s.layer {
+                Layer::Ours => note(ui, MUTED, "victory.exe: foxhound + bizim yamalar. FSR kare üretimi ve launcher'ın F1 menüsü bizde."),
+                Layer::Both => {
+                    note(ui, MUTED, "victory-birlesik.exe: VIctory-NVIDIA'nın son kodu + bizim eklediklerimiz (launcher'ın F1 menüsü, yoğun şehir için adım sınırı, bellek düzeltmeleri). Hem onun oyun içi F1 menüsü hem bizim menümüz çalışır.");
+                    if !self.s.emulator(&self.launcher_dir).ends_with("victory-birlesik.exe") {
+                        note(ui, ERR, "victory-birlesik.exe bulunamadı: bizim katman çalışır.");
+                    }
+                }
+                Layer::Nvidia => {
+                    note(ui, MUTED, "victory-nvidia.exe: trustno1-coder/VIctory-NVIDIA'nın son kodu (yüzlerce hız ve görüntü düzeltmesi). F1 menüsü oyunun içinde açılır (launcher'ınki değil); oyunun donma korumasını kendisi kapatır. Ayarların çoğu aynen gider, FSR kare üretimi onun adlarıyla verilir.");
+                    if !self.s.emulator(&self.launcher_dir).ends_with("victory-nvidia.exe") {
+                        note(ui, ERR, "victory-nvidia.exe bulunamadı: bizim katman çalışır.");
+                    }
+                }
+            }
         });
         ui.add_space(12.0);
         feature_card(ui, "FOXHOUND KATMANI", "AÇIK", GOOD, |ui| {
@@ -1058,6 +1298,43 @@ impl App {
             );
         });
 
+        section(ui, "Ortak bellek denemeleri (Xbox gibi)", |ui| {
+            note(
+                ui,
+                CYAN,
+                "Xbox'ta işlemci ve ekran kartı tek belleği paylaşır; PC'de katman aradaki kopyaları taklit eder. Bunlar o kopyaları azaltan denemeler: her birini aynı yerde açık/kapalı deneyip FPS'i karşılaştır.",
+            );
+            row(
+                ui,
+                "Ekran kartı belleği pencereleri",
+                "Oyunun tampon dışı bellek pencereleri doğrudan ekran kartı belleğinde, işlemci oraya yazar: RAM kopyası ve kopyalama adımı yok (VICTORY_WINDOWS_BAR_MB). Bu PC'de destekleniyor (11 GB/s). Otomatik: VIctory-NVIDIA bu PC'de 3 GB açar, bizim katman kapalı tutar.",
+                |ui| {
+                    ui.horizontal(|ui| {
+                        changed |= segmented(ui, &mut self.s.rebar_windows, RebarWindows::Off, "Kapalı");
+                        changed |= segmented(ui, &mut self.s.rebar_windows, RebarWindows::On, "Açık (3 GB)");
+                        changed |= segmented(ui, &mut self.s.rebar_windows, RebarWindows::Auto, "Otomatik");
+                    });
+                },
+            );
+            row(
+                ui,
+                "Küçük kopyaları birleştir",
+                "Ekran kartına giden on binlerce küçük parça, aralarındaki küçük boşluklarla birlikte daha az ve daha büyük parça olarak gider (VICTORY_UM_COALESCE_KB). Her iki katmanda çalışır.",
+                |ui| {
+                    ui.horizontal(|ui| {
+                        for (kb, label) in [(64u32, "64 KB"), (16, "16 KB"), (4, "4 KB"), (0, "Kapalı")] {
+                            changed |= segmented(ui, &mut self.s.coalesce_kb, kb, label);
+                        }
+                    });
+                },
+            );
+            changed |= toggle_row(
+                ui,
+                "Kart kopyalarını normal RAM'de tut",
+                "Kart kopyalarının işlemci tarafı, sürücünün kilitli paylaşılan belleği yerine normal RAM'de (VICTORY_CARD_CPU_HEAP). Üç katmanda da çalışır.",
+                &mut self.s.card_cpu_heap,
+            );
+        });
         section(ui, "Bellek ve işlemci (16 GB RAM)", |ui| {
             changed |= toggle_row(
                 ui,
@@ -1446,7 +1723,7 @@ impl App {
             .unwrap_or(Vec2::new(1920.0, 1080.0));
         let id = egui::ViewportId::from_hash_of("victory-game-menu");
         let builder = egui::ViewportBuilder::default()
-            .with_title("VIctory · Oyun menüsü")
+            .with_title("Neon Riptide VI · Oyun menüsü")
             .with_inner_size(size)
             .with_position(((monitor - size) * 0.5).to_pos2())
             .with_decorations(false)
@@ -1466,7 +1743,7 @@ impl App {
                 // keys and the held cursor stayed the game's. The game allowed any
                 // process the front when it sent F1.)
                 if self.menu_frames % 5 == 1 {
-                    bring_to_front("VIctory · Oyun menüsü");
+                    bring_to_front("Neon Riptide VI · Oyun menüsü");
                 }
                 vctx.request_repaint();
             }
@@ -2096,7 +2373,7 @@ fn show_launcher(up: bool) {
     }
     const SW_MINIMIZE: i32 = 6;
     const SW_RESTORE: i32 = 9;
-    let title: Vec<u16> = "VIctory-Launcher-3060".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "Neon Riptide VI".encode_utf16().chain([0]).collect();
     // SAFETY: a NUL-terminated title; the handle is used at once.
     unsafe {
         let window = FindWindowW(std::ptr::null(), title.as_ptr());
@@ -2123,7 +2400,7 @@ pub fn f1_arrived() {
         fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
         fn IsIconic(window: *mut std::ffi::c_void) -> i32;
     }
-    let title: Vec<u16> = "VIctory-Launcher-3060".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "Neon Riptide VI".encode_utf16().chain([0]).collect();
     // SAFETY: a NUL-terminated title; the handle is used at once.
     let minimized = unsafe {
         let window = FindWindowW(std::ptr::null(), title.as_ptr());
@@ -2178,4 +2455,26 @@ fn bring_to_front(title: &str) {
         // The game holds the cursor in its window for mouse look: let it go.
         ClipCursor(std::ptr::null());
     }
+}
+
+/// A ready profile's card: its title and what it is, click to apply.
+fn profile_card(ui: &mut egui::Ui, title: &str, blurb: &str, selected: bool) -> egui::Response {
+    egui::Frame::new()
+        .fill(if selected { ACCENT_DIM } else { CARD })
+        .stroke(Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { ACCENT } else { BORDER }))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_min_height(118.0);
+            ui.set_width(ui.available_width());
+            // (Top-down, not justified: a justified column stretched the words apart.)
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                ui.add(egui::Label::new(RichText::new(title).font(head(17.0)).color(if selected { ACCENT } else { TEXT })).wrap());
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(RichText::new(blurb).size(12.5).color(MUTED)).wrap());
+            });
+        })
+        .response
+        .interact(egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }

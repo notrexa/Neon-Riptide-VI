@@ -1,5 +1,25 @@
 # Güncellemeler
 
+## v2.3 · Neon Riptide VI · 30 Kasım 2026
+
+Proje yeni adıyla: **Neon Riptide VI** (eski adı VIctory Launcher 3060). Launcher penceresi, başlık ve oyun menüsü yeni adı taşıyor.
+
+### Katman
+- **Modlar yalnızca oyuna yükleniyor (`VICTORY_PRELOAD_DLLS`):** MFG Unlocker gibi `winmm.dll` / `version.dll` adlı modlar launcher'ın içine de yükleniyor ve onu çökertiyordu. Mod düz bir adla duruyor, katman onu oyunun içinde kendisi yüklüyor.
+- **Küçük gönderimleri birleştirme (`VICTORY_UM_COALESCE_KB`, Neptune_VI U1):** karta giden, aralarında küçük boşluk olan kopyalar tek gönderimde gidiyor.
+- **CPU yığını (`VICTORY_CARD_CPU_HEAP`, VIctory-NVIDIA #1823):** kart kopyalarının CPU tarafı sürücünün kilitli belleği yerine sayfalanabilir RAM'de duruyor.
+
+### Launcher
+- **Profiller sekmesi:** hazır profiller ve kendi kayıtların (yükle, üzerine kaydet, sil). `profiller.json`.
+- **Katman seçimi:** bizim katman, VIctory-NVIDIA ya da ikisi bir arada (birleşik derleme).
+- **Ortak bellek denemeleri** (Performans sayfası): Resizable BAR kart pencereleri, gönderim birleştirme, CPU yığını.
+- **Performans paketi "Test D":** VIctory-NVIDIA perf-pack ölçümlerinden güvenli olanlar (oyun thread'leri normal önceliğe sınırlı, ses hariç; gönderen thread yükseltilmiş; sessiz beklemeler; aynı tabloları atlama; dar bariyerler; 6 çekirdeğe göre thread sayıları). Zararlı bulunanlar kapalı.
+- **Takılma önleme:** katman ya da shader'ı etkileyen bir ayar değiştiyse Oyna, shader'ları oyundan önce bir kez çevirir; aksi halde oyun hemen açılır. Yeni katmanla oyun binlerce shader'ı oynarken çeviriyordu.
+- **DLSS Performans etiketi:** 960x540 → 1920x1080.
+
+### Notlar
+- DLSS Enabler (OptiScaler) MFG Unlocker ile birlikteyse `OptiScaler.ini` içinde `EnableFsr3Inputs`, `UseFsr3Inputs`, `EnableFfxInputs`, `UseFfxInputs`, `EnableFsr2Inputs`, `UseFsr2Inputs` = `false` olmalı. Yoksa OptiScaler oyunun büyütme çağrılarını kapar, DLSS kare üretimi açılmaz ve üretilen kareler ekrana gelmez.
+
 ## v2.2 · 29 Kasım 2026
 
 ### Çökme ve hata düzeltmeleri

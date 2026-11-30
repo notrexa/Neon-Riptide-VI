@@ -22,6 +22,7 @@ mod ambient;
 mod capture;
 #[cfg(windows)]
 mod compose;
+mod coalesce;
 pub mod console;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod copystat;

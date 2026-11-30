@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="docs/vl3060/victory-launcher-3060-logo.png" alt="VIctory Launcher 3060" width="220">
+  <img src="docs/vl3060/victory-launcher-3060-logo.png" alt="Neon Riptide VI" width="220">
 </p>
 
-<h1 align="center">VIctory Launcher 3060 · v2</h1>
+<h1 align="center">Neon Riptide VI · v2.3</h1>
 
 <p align="center"><b>Düşük sistemde akıcı oynatmak.</b><br>
-RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar, düzeltmeler ve kendi launcher'ımız.</p>
+RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar, düzeltmeler ve kendi launcher'ımız.<br>
+<i>VIctory tabanlı (eski adı: VIctory Launcher 3060).</i></p>
 
 <p align="center"><img src="docs/vl3060/launcher-ana-sayfa.png" alt="Launcher ana sayfa" width="760"></p>
 
@@ -17,6 +18,7 @@ RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar, düzeltmeler ve kendi laun
 
 Ayrıntılı liste: [GUNCELLEMELER.md](GUNCELLEMELER.md). Sistemin nasıl çalıştığı: [SISTEM.md](SISTEM.md).
 
+- **v2.3 · Neon Riptide VI:** yeni isim; Profiller sekmesi (kayıtlı ayarlar), katman seçimi (bizim / VIctory-NVIDIA / ikisi bir arada), ortak bellek denemeleri (kart pencereleri, küçük gönderimleri birleştirme, CPU yığını), performans paketi "Test D", MFG Unlocker gibi modlar yalnızca oyuna yükleniyor, takılma önleme: katman ya da ayar değişince shader'lar oyundan önce bir kez çevriliyor.
 - **v2.2:** Series S'te FSR çökmesi giderildi (yalnızca Kalite), F1 menüsü launcher küçültülmüşken de açılıyor, VIctory-NVIDIA'dan gölgelendirici ve yüz düzeltmeleri, yoğun şehirde GPU takılmalarını kaldıran adım sınırı, 4 GB kart profili. Oyna artık oyunu hemen başlatıyor.
 
 - **Yeni katman tabanı:** [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound) (0.2.0-pre.4).

@@ -1959,3 +1959,30 @@ fn framegen_multiple() -> u32 {
             .map_or(2, |x| x.clamp(2, 6))
     })
 }
+
+/// `VICTORY_PRELOAD_DLLS=<path>[;<path>...]`: DLLs loaded into this process
+/// before the device or Streamline is made, for mods that otherwise sit
+/// beside the program as `winmm.dll` and so are loaded by Windows into every
+/// program of that folder, our launcher too (MFG Unlocker's hooks broke the
+/// launcher's window, 2026-11-29). Loaded here, only the game gets them. A
+/// DLL that does not load is logged and left out.
+pub fn preload_mods() {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
+    let Some(list) = std::env::var_os("VICTORY_PRELOAD_DLLS") else { return };
+    for path in std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty()) {
+        let name = wide(&path);
+        // SAFETY: a NUL-terminated path; the module stays loaded for the life of the process.
+        let (module, code) = unsafe {
+            let module = LoadLibraryW(name.as_ptr());
+            (module, if module.is_null() { GetLastError() } else { 0 })
+        };
+        if module.is_null() {
+            tracing::warn!(dll = %path.display(), code, "VICTORY_PRELOAD_DLLS: did not load; running without it");
+            println!("mod            {} did not load (Windows error {code})", path.display());
+        } else {
+            tracing::info!(dll = %path.display(), "VICTORY_PRELOAD_DLLS: loaded");
+            println!("mod            {} loaded", path.display());
+        }
+    }
+}

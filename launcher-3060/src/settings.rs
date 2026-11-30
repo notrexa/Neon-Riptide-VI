@@ -109,6 +109,43 @@ impl Display {
     }
 }
 
+/// Windows of title memory kept in card memory the CPU writes (VICTORY_WINDOWS_BAR_MB).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum RebarWindows {
+    /// The layer's own default (VIctory-NVIDIA: 3072 MB on a 16 GB PC; ours: off).
+    Auto,
+    On,
+    Off,
+}
+
+/// Which layer runs the game.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum Layer {
+    /// victory.exe: foxhound with our fixes (FSR frame generation, the F1 menu here).
+    Ours,
+    /// victory-nvidia.exe: trustno1-coder/VIctory-NVIDIA (its own F1 menu in the game,
+    /// the title's watchdog quieted, FSR 3 frame generation of its own).
+    Nvidia,
+    /// victory-birlesik.exe: VIctory-NVIDIA with our additions on top (the F1 menu
+    /// here, the step limit, our memory fixes).
+    Both,
+}
+
+impl Layer {
+    /// VIctory-NVIDIA's code underneath (its switch names).
+    pub fn nvidia_based(self) -> bool {
+        matches!(self, Layer::Nvidia | Layer::Both)
+    }
+
+    pub fn exe(self) -> Option<&'static str> {
+        match self {
+            Layer::Ours => None,
+            Layer::Nvidia => Some("victory-nvidia.exe"),
+            Layer::Both => Some("victory-birlesik.exe"),
+        }
+    }
+}
+
 /// The rate the title is told to run at (VICTORY_FRAME_INTERVAL_MS).
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum FrameRate {
@@ -280,12 +317,24 @@ pub struct Settings {
     /// The switches of VIctory-NVIDIA's perf pack that this layer has: page faults
     /// without the global lock (VICTORY_FAULT_UNLOCKED), 512 MB of windows in
     /// card memory the CPU maps through Resizable BAR (VICTORY_WINDOWS_BAR_MB),
-    /// write-combined buffers from 128 KB (VICTORY_WC_NO_BACK_MIN_KB). Measured
-    /// there on a Ryzen 5 5500 / RTX 4060, not here.
+    /// write-combined buffers from 128 KB (VICTORY_WC_NO_BACK_MIN_KB), and the rest
+    /// of its "Test D" (priorities, quiet waits, same tables, narrow barriers, CPU
+    /// heap, thread counts). Measured there on a Ryzen 5 5500 / RTX 4060, not here;
+    /// most of them exist only in the VIctory-NVIDIA-based layers.
     pub perf_pack: bool,
     /// DLSS Frame Generation's shown multiple, 2 to 6 (VICTORY_FRAMEGEN_X; above
     /// 2 is multi frame generation).
     pub framegen_x: u32,
+    /// Which layer runs the game.
+    pub layer: Layer,
+    /// The saved profile these settings were loaded from (empty once changed).
+    pub active_saved: String,
+    /// Shared-memory trials: windows in card memory the CPU writes, the card
+    /// copies' CPU side in plain RAM (VICTORY_CARD_CPU_HEAP, VIctory-NVIDIA based),
+    /// sends joined across gaps of this many KiB (VICTORY_UM_COALESCE_KB, 0 = off).
+    pub rebar_windows: RebarWindows,
+    pub card_cpu_heap: bool,
+    pub coalesce_kb: u32,
     /// Camera up and down inverted (foxhound's controls file, read live).
     pub invert_y: bool,
     /// The keyboard plays as a pad (foxhound's controls file; off: only a real
@@ -350,6 +399,11 @@ impl Default for Settings {
             water_light: false,
             perf_pack: false,
             framegen_x: 2,
+            layer: Layer::Ours,
+            active_saved: String::new(),
+            rebar_windows: RebarWindows::Auto,
+            card_cpu_heap: false,
+            coalesce_kb: 0,
             invert_y: false,
             keyboard: true,
         };
@@ -412,7 +466,7 @@ const FOXHOUND_FIXED: &[(&str, &str)] = &[
 /// `NotOfShaders`, and ours of the same kind): left out of the stamp that
 /// decides whether Play translates the shaders again.
 const NOT_OF_SHADERS: &[&str] = &[
-    "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_FRAMEGEN", "VICTORY_FSR_DIR", "VICTORY_FSR_PATH", "VICTORY_NATIVE_1440P", "VICTORY_ASYNC_SUBMIT", "VICTORY_LAUNCHER_KEYS", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB",
+    "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_FRAMEGEN", "VICTORY_FSR_DIR", "VICTORY_PRELOAD_DLLS", "VICTORY_FSR_PATH", "VICTORY_NATIVE_1440P", "VICTORY_ASYNC_SUBMIT", "VICTORY_LAUNCHER_KEYS", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB",
     "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND",
     "VICTORY_RIPE_BLOCKS", "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_DISPLAY",
     "VICTORY_CONTROLS_FILE", "VICTORY_CACHE_DIR", "VICTORY_CAPTION", "VICTORY_TEXTURE_STAGE_MB", "VICTORY_PROFILE",
@@ -613,6 +667,14 @@ impl Settings {
                 }
             }
         }
+        if let Some(name) = self.layer.exe() {
+            for dir in launcher_dir.ancestors().take(5) {
+                let p = dir.join(name);
+                if p.exists() {
+                    return p;
+                }
+            }
+        }
         // A newer build from source (victory.exe) wins over the shipped release.
         const NAMES: [&str; 2] = ["victory.exe", "victory-3d-rtx-pareto-residency.exe"];
         // Next to the launcher, or above it when it runs from
@@ -749,7 +811,8 @@ impl Settings {
                 e.push((k.to_string(), v.to_string()));
             };
             let mode = self.effective_mode().env();
-            match self.upscaler {
+            let (upscaler, framegen) = (self.upscaler, self.framegen);
+            match upscaler {
                 Upscaler::Own => {}
                 Upscaler::Fsr => {
                     set("VICTORY_FSR_PATH", "1");
@@ -763,13 +826,13 @@ impl Settings {
                     }
                 }
             }
-            if self.framegen != FrameGen::Off {
+            if framegen != FrameGen::Off {
                 // Frame generation's state and counts are info lines: kept in the
                 // log whatever its level.
                 let level = self.log_level.clone();
                 set("VICTORY_LOG", &format!("{level},victory_gpu::streamline=info,victory_gpu::host=info,victory_hle::modules::fidelityfx=info"));
             }
-            match self.framegen {
+            match framegen {
                 FrameGen::Off => {}
                 FrameGen::Fsr => set("VICTORY_FRAMEGEN", "fsr"),
                 FrameGen::Dlss => {
@@ -777,7 +840,7 @@ impl Settings {
                     set("VICTORY_FRAMEGEN_X", &self.framegen_x.clamp(2, 6).to_string());
                 }
             }
-            if self.framegen != FrameGen::Off {
+            if framegen != FrameGen::Off {
                 // The scene's scale on the FidelityFX path, and the line of
                 // submissions frame generation presents from.
                 set("VICTORY_DLSS_MODE", mode);
@@ -790,6 +853,30 @@ impl Settings {
                 set("VICTORY_FAULT_UNLOCKED", "1");
                 set("VICTORY_WINDOWS_BAR_MB", "512");
                 set("VICTORY_WC_NO_BACK_MIN_KB", "128");
+                // "Test D" of the perf pack (try/perf-pack, f8eddf5): title threads held
+                // at normal (audio kept), the submit thread raised, quiet waits, same
+                // tables skipped, narrow barriers, quiet heap look, room for targets.
+                set("VICTORY_WC_NO_BACK", "1");
+                set("VICTORY_TITLE_PRIORITY_MAX", "1");
+                set("VICTORY_KEEP_AUDIO_PRIORITY", "1");
+                set("VICTORY_SUBMIT_PRIORITY", "2");
+                set("VICTORY_HEAP_LOOK_QUIET", "1");
+                set("VICTORY_QUIET_WAITS", "1");
+                set("VICTORY_TABLE_SAME", "1");
+                set("VICTORY_NARROW_BARRIERS", "1");
+                set("VICTORY_CARD_ROOM_FOR_TARGETS_MB", "1536");
+                set("VICTORY_TEXTURE_CATCHUP", "1");
+                set("VICTORY_CARD_CPU_HEAP", "1");
+                // Thread counts: 4 THIN threads was the best on six cores; the 3500X
+                // has no second thread per core, so the helpers are kept smaller
+                // than the 12-thread Ryzen 5 5500's (3/4/3/2).
+                set("VICTORY_THIN_THREADS", "4");
+                set("VICTORY_UNDER_THREADS", "2");
+                set("VICTORY_WIDE_THREADS", "3");
+                set("VICTORY_VIEW_THREADS", "2");
+                set("VICTORY_LAND_THREADS", "2");
+                // Kept off, as measured harmful there: RT_SKIP_*, BVH_NO_HIT, WC_BAR,
+                // SHARED/PARK_TABLES, GUARD_HOT/REST, THIN_THREADS=5.
             }
             if self.reflection_estimate {
                 set("VICTORY_AMBIENT_SPECULAR", "1");
@@ -806,6 +893,30 @@ impl Settings {
                 FrameRate::Title => {}
                 FrameRate::Fps40 => set("VICTORY_FRAME_INTERVAL_MS", "25"),
                 FrameRate::Fps60 => set("VICTORY_FRAME_INTERVAL_MS", "16.667"),
+            }
+            match self.rebar_windows {
+                RebarWindows::Auto => {}
+                RebarWindows::On => set("VICTORY_WINDOWS_BAR_MB", "3072"),
+                RebarWindows::Off => set("VICTORY_WINDOWS_BAR_MB", "0"),
+            }
+            if self.card_cpu_heap {
+                set("VICTORY_CARD_CPU_HEAP", "1");
+            }
+            if self.coalesce_kb > 0 {
+                set("VICTORY_UM_COALESCE_KB", &self.coalesce_kb.to_string());
+            }
+        }
+        if self.layer.nvidia_based() {
+            // VIctory-NVIDIA's names: FSR frame generation is VICTORY_FSR_FRAMEGEN=1 (its
+            // DLLs from VICTORY_FIDELITYFX_DIR, set by the launcher); VICTORY_FRAMEGEN=1 is
+            // DLSS frame generation there too. No F1 relay: its menu is in the game.
+            if e.iter().any(|(k, v)| k == "VICTORY_FRAMEGEN" && v == "fsr") {
+                e.retain(|(k, _)| k != "VICTORY_FRAMEGEN");
+                e.push(("VICTORY_FSR_FRAMEGEN".into(), "1".into()));
+            }
+            // (Its own F1 menu; the combined build tells our launcher of F1 too.)
+            if self.layer == Layer::Nvidia {
+                e.retain(|(k, _)| k != "VICTORY_LAUNCHER_KEYS");
             }
         }
         for item in self.extra_env.split([';', '\n']) {
@@ -1109,6 +1220,160 @@ mod dlss_series_s_tests {
         assert_eq!(last("VICTORY_STREAMLINE_DIR"), Some(r"C:\sl\bin\x64"));
         assert_eq!(last("VICTORY_UPSCALER"), None);
         assert_eq!(last("VICTORY_RENDER_SCALE"), None);
+    }
+}
+
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    #[test]
+    fn victory_nvidia_gets_its_own_frame_generation_names() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.layer = Layer::Nvidia;
+        s.framegen = FrameGen::Fsr;
+        let e = s.env();
+        let has = |k: &str| e.iter().any(|(n, _)| n == k);
+        assert!(e.iter().any(|(k, v)| k == "VICTORY_FSR_FRAMEGEN" && v == "1"));
+        assert!(!has("VICTORY_FRAMEGEN"));
+        assert!(!has("VICTORY_LAUNCHER_KEYS"));
+    }
+}
+
+/// A profile of the user's own: settings saved under a name (Profiller page),
+/// kept in profiller.json beside the settings file. The game, layer and cache
+/// paths are not part of it (loading keeps the current ones).
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct SavedProfile {
+    pub name: String,
+    pub settings: Settings,
+}
+
+impl SavedProfile {
+    pub fn new(name: &str, s: &Settings) -> SavedProfile {
+        let mut settings = s.clone();
+        settings.game_dir.clear();
+        settings.emulator_path.clear();
+        settings.cache_dir.clear();
+        settings.active_saved.clear();
+        SavedProfile { name: name.trim().to_string(), settings }
+    }
+
+    /// These settings with the current paths kept, marked as loaded from here.
+    pub fn applied_to(&self, current: &Settings) -> Settings {
+        let mut s = self.settings.clone();
+        s.game_dir = current.game_dir.clone();
+        s.emulator_path = current.emulator_path.clone();
+        s.cache_dir = current.cache_dir.clone();
+        s.profile = Profile::Custom;
+        s.active_saved = self.name.clone();
+        s
+    }
+}
+
+pub fn load_profiles(path: &Path) -> Vec<SavedProfile> {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+pub fn save_profiles(path: &Path, profiles: &[SavedProfile]) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(profiles).map_err(std::io::Error::other)?;
+    std::fs::write(path, text)
+}
+
+impl Settings {
+    /// A line about what these settings do, for a profile card.
+    pub fn summary(&self) -> String {
+        let console = match self.console {
+            Console::SeriesS => "Series S",
+            Console::SeriesX => "Series X",
+        };
+        let picture = if self.fidelityfx_path() && self.console == Console::SeriesS && self.upscaler == Upscaler::Dlss {
+            // DLSS takes the title's upscale: the scene at the mode's share of 1920x1080.
+            let k = self.effective_mode().scale();
+            format!("DLSS {} · {:.0}x{:.0} → 1920x1080", self.effective_mode().title(), (1920.0 * k).round(), (1080.0 * k).round())
+        } else if self.fidelityfx_path() && self.console == Console::SeriesS {
+            "1920x1080 FSR4".to_string()
+        } else if self.output.trim().is_empty() {
+            "oyunun çözünürlüğü".to_string()
+        } else if (0.5..=1.0).contains(&self.render_scale) {
+            format!("{} · ölçek {:.2}", self.output.trim(), self.render_scale)
+        } else {
+            self.output.trim().to_string()
+        };
+        let upscaler = match self.upscaler {
+            Upscaler::Own => "kendi büyütücüsü",
+            Upscaler::Fsr => "FSR",
+            Upscaler::Dlss => "DLSS",
+        };
+        let framegen = match self.framegen {
+            FrameGen::Off => "kare üretimi yok",
+            FrameGen::Fsr => "FSR kare üretimi",
+            FrameGen::Dlss => "DLSS kare üretimi",
+        };
+        let layer = match self.layer {
+            Layer::Ours => "bizim katman",
+            Layer::Nvidia => "VIctory-NVIDIA",
+            Layer::Both => "ikisi bir arada",
+        };
+        let mut line = format!("{console} · {picture} · {upscaler} · {framegen} · {layer} · doku {} MB/kare", self.texture_stage_mb);
+        match self.rebar_windows {
+            RebarWindows::Auto => {}
+            RebarWindows::On => line.push_str(" · pencereler kartta"),
+            RebarWindows::Off => line.push_str(" · pencereler RAM'de"),
+        }
+        if self.coalesce_kb > 0 {
+            line.push_str(&format!(" · birleştirme {} KB", self.coalesce_kb));
+        }
+        if self.card_cpu_heap {
+            line.push_str(" · kart kopyaları RAM'de");
+        }
+        line
+    }
+}
+
+#[cfg(test)]
+mod saved_profile_tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_profile_keeps_no_paths_and_loading_keeps_the_current_ones() {
+        let mut s = Settings::default();
+        s.game_dir = r"D:\oyun".into();
+        s.texture_stage_mb = 192;
+        let p = SavedProfile::new(" Gece ", &s);
+        assert_eq!(p.name, "Gece");
+        assert!(p.settings.game_dir.is_empty());
+        let mut now = Settings::default();
+        now.game_dir = r"E:\baska".into();
+        let loaded = p.applied_to(&now);
+        assert_eq!(loaded.game_dir, r"E:\baska");
+        assert_eq!(loaded.texture_stage_mb, 192);
+        assert_eq!(loaded.active_saved, "Gece");
+    }
+}
+
+#[cfg(test)]
+mod shared_memory_trials {
+    use super::*;
+
+    #[test]
+    fn the_trials_reach_the_layer_only_when_chosen() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        let has = |s: &Settings, k: &str| s.env().iter().any(|(n, _)| n == k);
+        assert!(!has(&s, "VICTORY_WINDOWS_BAR_MB"));
+        assert!(!has(&s, "VICTORY_UM_COALESCE_KB"));
+        s.rebar_windows = RebarWindows::On;
+        s.coalesce_kb = 16;
+        s.card_cpu_heap = true;
+        let e = s.env();
+        assert!(e.iter().any(|(k, v)| k == "VICTORY_WINDOWS_BAR_MB" && v == "3072"));
+        assert!(e.iter().any(|(k, v)| k == "VICTORY_UM_COALESCE_KB" && v == "16"));
+        assert!(e.iter().any(|(k, v)| k == "VICTORY_CARD_CPU_HEAP" && v == "1"));
+        s.rebar_windows = RebarWindows::Off;
+        assert!(s.env().iter().any(|(k, v)| k == "VICTORY_WINDOWS_BAR_MB" && v == "0"));
     }
 }
 
