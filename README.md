@@ -6,7 +6,7 @@
   <img src="docs/vl3060/neon-riptide-vi-logo.png" alt="Neon Riptide VI logo" width="180">
 </p>
 
-<h1 align="center">Neon Riptide VI · v2.3</h1>
+<h1 align="center">Neon Riptide VI · v3.0</h1>
 
 <p align="center"><b>Düşük sistemde akıcı oynatmak.</b><br>
 RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar, düzeltmeler ve kendi launcher'ımız.<br>
@@ -18,10 +18,38 @@ RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar, düzeltmeler ve kendi laun
 > çalıştırmaya yasal hakkın olan kendi kopyanla kullan. AMD FidelityFX DLL'leri de depoda değildir (aşağıya bak).
 > Tüm özgün kod **GPL-3.0-or-later** lisanslıdır ([LICENSE](LICENSE)).
 
-## Bu sürümde neler var (v2)
+## Hazır sürümü indir (v3.0)
+
+Derlemekle uğraşmak istemiyorsan **[Releases](https://github.com/notrexa/Neon-Riptide-VI/releases/latest)**'ten
+`NeonRiptideVI-v3.0.zip`'i indir, bir klasöre çıkar ve `NeonRiptideVI.exe`'yi aç. İçinde launcher
+(`NeonRiptideVI.exe`), katman (`victory.exe`), AMD FidelityFX ve Intel XeSS dosyaları ve kapalı olarak MFG Unlocker ile OptiScaler var. Oyun dosyası ve NVIDIA dosyası içermez.
+
+## Ek dosyalar ve modlar (isteğe bağlı)
+
+Bunlar başkalarına ait. **v3.0 zip'inde** AMD FidelityFX ve Intel XeSS dosyaları hazır geliyor; MFG Unlocker 1.7.2 ve
+OptiScaler 0.9.5 de `Modlar\` klasöründe **kapalı** olarak duruyor (resmî sürümlerin değiştirilmemiş kopyaları,
+lisanslarıyla). Açmak için dosyalarını **`NeonRiptideVI.exe` ile `victory.exe`'nin bulunduğu klasöre** kopyala;
+launcher Oyna'ya basınca bulduklarını oyuna kendisi yükler. Kaynaktan derliyorsan hepsini aşağıdaki sayfalardan indir.
+
+| Ne | Ne işe yarar | Nereden | Nereye / hangi adla |
+|---|---|---|---|
+| **AMD FidelityFX SDK** | FSR kare üretimi (her kartta) | [GPUOpen-LibrariesAndSDKs/FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases) | `Kits/FidelityFX/signedbin/` içindeki `amd_fidelityfx_loader_dx12.dll` ve `amd_fidelityfx_framegeneration_dx12.dll` → `fsr\` klasörü |
+| **MFG Unlocker** (MIT) | RTX 20/30'da DLSS çoklu kare üretimi | [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) | `MFGUnlocker.dll` adıyla. **`winmm.dll` adıyla koyma**: Windows onu launcher'a da yükler ve launcher bozulur. |
+| **Intel XeSS SDK** | MFG Unlocker'ın XeSS kare üretimi yolu | [intel/xess](https://github.com/intel/xess/releases) | `bin/libxess_fg.dll` ve `bin/libxell.dll` → `RTXMFG-XeSS\` klasörü |
+| **OptiScaler** (GPL-3.0) | Büyütücü değiştirme, FSR/XeSS kare üretimi | [optiscaler/OptiScaler](https://github.com/optiscaler/OptiScaler) | `OptiScaler.dll` adıyla. **`version.dll` / `dxgi.dll` adıyla koyma**: launcher'ın F1 menüsünü kapatıyor. |
+| **DLSS Enabler** (MIT) | DLSS'i olmayan kartlarda DLSS çağrılarını FSR/XeSS'e çevirir | [artur-graniszewski/DLSS-Enabler](https://github.com/artur-graniszewski/DLSS-Enabler) | OptiScaler ile birlikte gelir; yükleyicisini `OptiScaler.dll` adıyla koy |
+| **fakenvapi** (MIT) | Reflex / NVAPI taklidi (OptiScaler ile) | [optiscaler/fakenvapi](https://github.com/optiscaler/fakenvapi) | `nvapi64.dll`, aynı klasöre |
+| **NVIDIA Streamline** | DLSS (yalnızca Series X) | [NVIDIA Streamline](https://github.com/NVIDIAGameWorks/Streamline/releases) | Launcher'da Grafik → DLSS → Streamline klasörü |
+
+> Üçüncü taraf modlar imzasızdır ve bu projenin parçası değildir; sorun çıkarsa önce onları kaldır.
+
+## Bu sürümde neler var
 
 Ayrıntılı liste: [GUNCELLEMELER.md](GUNCELLEMELER.md). Sistemin nasıl çalıştığı: [SISTEM.md](SISTEM.md).
 
+- **v3.0:** ilk derlenmiş sürüm. F1 oyun menüsü ekrana göre büyüyor ve üstünde banner var; sağ kart artık taşmıyor.
+  OptiScaler / DLSS Enabler da yalnızca oyuna yükleniyor, launcher'ı kapatmıyor.
+- **v2.4:** yeni logo, simge ve banner; launcher Ana sayfasında GitHub güncellemeleri.
 - **v2.3 · Neon Riptide VI:** yeni isim; Profiller sekmesi (kayıtlı ayarlar), katman seçimi (bizim / VIctory-NVIDIA / ikisi bir arada), ortak bellek denemeleri (kart pencereleri, küçük gönderimleri birleştirme, CPU yığını), performans paketi "Test D", MFG Unlocker gibi modlar yalnızca oyuna yükleniyor, takılma önleme: katman ya da ayar değişince shader'lar oyundan önce bir kez çevriliyor.
 - **v2.2:** Series S'te FSR çökmesi giderildi (yalnızca Kalite), F1 menüsü launcher küçültülmüşken de açılıyor, VIctory-NVIDIA'dan gölgelendirici ve yüz düzeltmeleri, yoğun şehirde GPU takılmalarını kaldıran adım sınırı, 4 GB kart profili. Oyna artık oyunu hemen başlatıyor.
 

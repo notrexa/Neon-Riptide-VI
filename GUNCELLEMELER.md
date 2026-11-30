@@ -1,5 +1,42 @@
 # Güncellemeler
 
+## v3.0 · Neon Riptide VI · 30 Kasım 2026
+
+İlk derlenmiş sürüm: **Releases** sayfasında hazır `NeonRiptideVI.exe` (launcher) ve `victory.exe` (katman) var. Aşağıda v2'den bu yana gelen her şeyin özeti.
+
+### Bu sürümde yeni
+- **F1 oyun menüsü yeniden düzenlendi:**
+  - Ekrana göre büyüyor (en fazla 1180x900); sığmazsa kayıyor.
+  - Üstünde Neon Riptide VI banner'ı var.
+  - Sağdaki "Görüntü" kartı genişledi; mod ve kat seçenekleri artık taşmıyor, alttaki düğmeler kesilmiyor.
+  - Seçenek düğmelerinin yazıları ("Performans" gibi) artık iki satıra bölünmüyor.
+- **OptiScaler / DLSS Enabler yalnızca oyuna:** `version.dll` olarak dururken launcher'ın içine de yükleniyordu; F1 menüsü açılınca launcher'ı kapatıyordu. Artık `OptiScaler.dll` adıyla duruyor, katman onu oyunda kendisi yüklüyor (`VICTORY_PRELOAD_DLLS`). Önce OptiScaler, sonra MFG Unlocker yükleniyor.
+
+### v2'den bu yana (özet)
+- **Katman:** foxhound tabanı ve bizim 16 GB düzeltmelerimiz:
+  - FSR kare üretimi (AMD FidelityFX).
+  - VIctory-NVIDIA'dan gölgelendirici ve yüz düzeltmeleri.
+  - Kart adım sınırı 65536.
+  - Küçük gönderimleri birleştirme, CPU yığını.
+  - Modları yalnızca oyuna yükleme.
+- **Launcher:**
+  - Yeni ad ve logo (Neon Riptide VI), banner'lı üst şerit.
+  - Ana sayfada GitHub güncellemeleri, Profiller sekmesi, katman seçimi (bizimki / VIctory-NVIDIA / ikisi bir arada).
+  - FSR / DLSS modları ve kare üretimi seçimi; foxhound ayarları.
+  - 4 GB kart profili.
+  - F1 oyun menüsü.
+  - Oyna oyunu hemen başlatıyor.
+- **Çökme düzeltmeleri:**
+  - Series S'te FSR yalnızca Kalite.
+  - Oyunun donma koruması kapalı.
+  - Bellek dolunca bekleme.
+  - Eski teşhis derlemesi kullanılmıyor.
+
+### İndirip kurmak
+1. Releases'tan `NeonRiptideVI-v3.0.zip`'i indir ve bir klasöre çıkar.
+2. AMD FidelityFX ve Intel XeSS dosyaları zip'te hazır. MFG Unlocker ve OptiScaler `Modlar` klasöründe kapalı; açmak için `BENIOKU.txt`'ye bak.
+3. `NeonRiptideVI.exe`'yi aç ve Ana sayfadan oyun klasörünü (kendi dökümün) seç.
+
 ## v2.4 · Yeni logo ve güncellemeler sayfası · 30 Kasım 2026
 
 ### Launcher

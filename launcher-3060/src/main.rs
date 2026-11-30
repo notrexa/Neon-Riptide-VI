@@ -381,16 +381,22 @@ impl App {
         if task == Task::Play
             && let Some(dir) = emu.parent()
         {
-            let mods: Vec<String> = ["MFGUnlocker.dll"]
-                .iter()
-                .map(|n| dir.join(n))
-                .filter(|p| p.is_file())
-                .map(|p| p.display().to_string())
-                .collect();
-            if !mods.is_empty() {
-                // VIctory-NVIDIA names its one mod VICTORY_MFG_UNLOCKER_DLL.
-                let key = if self.s.layer.nvidia_based() { "VICTORY_MFG_UNLOCKER_DLL" } else { "VICTORY_PRELOAD_DLLS" };
-                env.push((key.into(), mods.join(";")));
+            // OptiScaler (DLSS Enabler) first, as it would load as version.dll at
+            // the start; it too broke this launcher's windows when beside it as
+            // version.dll (the F1 menu's window closed the launcher, 2026-11-30).
+            let found = |n: &str| Some(dir.join(n)).filter(|p| p.is_file()).map(|p| p.display().to_string());
+            let mods: Vec<String> = ["OptiScaler.dll", "MFGUnlocker.dll"].iter().filter_map(|n| found(n)).collect();
+            if self.s.layer.nvidia_based() {
+                // VIctory-NVIDIA loads one mod, VICTORY_MFG_UNLOCKER_DLL; VICTORY_PRELOAD_DLLS
+                // is passed too, for a build of it that reads it.
+                if let Some(mfg) = found("MFGUnlocker.dll") {
+                    env.push(("VICTORY_MFG_UNLOCKER_DLL".into(), mfg));
+                }
+                if let Some(opti) = found("OptiScaler.dll") {
+                    env.push(("VICTORY_PRELOAD_DLLS".into(), opti));
+                }
+            } else if !mods.is_empty() {
+                env.push(("VICTORY_PRELOAD_DLLS".into(), mods.join(";")));
             }
             // VIctory-NVIDIA's FSR frame generation reads AMD's DLLs from this folder.
             if self.s.layer.nvidia_based() && dir.join("fsr").is_dir() {
@@ -1827,11 +1833,14 @@ impl App {
     /// the next start, back to the game, start again, quit. A window of its
     /// own, always on top, in the middle of the screen.
     fn game_menu(&mut self, ctx: &egui::Context) {
-        let size = Vec2::new(940.0, 720.0);
         let monitor = ctx
             .input(|i| i.viewport().monitor_size)
             .filter(|m| m.x > 0.0 && m.y > 0.0)
             .unwrap_or(Vec2::new(1920.0, 1080.0));
+        // As large as the screen allows (1180x900 at most), above the taskbar;
+        // the body scrolls where it is still too small.
+        let size = Vec2::new((monitor.x - 80.0).min(1180.0), (monitor.y - 120.0).min(900.0));
+        let banner = self.banner.clone();
         let id = egui::ViewportId::from_hash_of("victory-game-menu");
         let builder = egui::ViewportBuilder::default()
             .with_title("Neon Riptide VI · Oyun menüsü")
@@ -1865,23 +1874,39 @@ impl App {
                 .frame(egui::Frame::new().fill(BG).stroke(Stroke::new(2.0, ACCENT)))
                 .show(ui, |ui| {
                     let full = ui.max_rect();
-                    let band = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), 118.0));
+                    let band_h = (full.width() * 0.17).clamp(140.0, 200.0);
+                    let band = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), band_h));
                     let p = ui.painter_at(band);
-                    sunset(&p, band);
-                    neon_text(&p, band.min + Vec2::new(26.0, 22.0), "OYUN MENÜSÜ", 38.0, ACCENT);
-                    p.text(
-                        band.min + Vec2::new(28.0, 72.0),
-                        egui::Align2::LEFT_TOP,
-                        "F1 ya da Esc: oyuna dön",
-                        FontId::proportional(14.0),
-                        Color32::from_rgb(0xF0, 0xDD, 0xFF),
+                    if let Some(tex) = &banner {
+                        // The Neon Riptide VI banner, its middle band, as over the launcher.
+                        p.rect_filled(band, CornerRadius::ZERO, Color32::BLACK);
+                        let part = (band.height() / (band.width() / 3.0)).min(1.0);
+                        let (v0, v1) = ((0.515 - part / 2.0).max(0.0), (0.515 + part / 2.0).min(1.0));
+                        p.image(tex.id(), band, egui::Rect::from_min_max(egui::pos2(0.0, v0), egui::pos2(1.0, v1)), Color32::WHITE);
+                        let line = egui::Rect::from_min_max(egui::pos2(band.left(), band.bottom() - 2.0), band.right_bottom());
+                        hgradient(&p, line, ACCENT, CYAN);
+                    } else {
+                        sunset(&p, band);
+                    }
+                    // What this is and how to leave it, as a chip at the top right.
+                    let title = p.layout_no_wrap("OYUN MENÜSÜ  ·  F1 ya da Esc: oyuna dön".into(), head(15.0), TEXT);
+                    let chip = egui::Rect::from_min_size(
+                        egui::pos2(band.right() - title.size().x - 40.0, band.top() + 14.0),
+                        Vec2::new(title.size().x + 24.0, 30.0),
                     );
+                    p.rect_filled(chip, CornerRadius::same(15), Color32::from_rgba_unmultiplied(0x0B, 0x07, 0x20, 210));
+                    p.rect_stroke(chip, CornerRadius::same(15), Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+                    p.galley(egui::pos2(chip.left() + 12.0, chip.center().y - title.size().y / 2.0), title, TEXT);
                     ui.allocate_rect(band, egui::Sense::hover());
+                    egui::ScrollArea::vertical().id_salt("menu_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     egui::Frame::new().inner_margin(Margin::symmetric(22, 16)).show(ui, |ui| {
                         let mut changed = false;
-                        ui.columns(2, |cols| {
-                            let (l, r) = cols.split_at_mut(1);
-                            feature_card(&mut l[0], "KAMERA VE FARE", "ANINDA", CYAN, |ui| {
+                        // The left card narrower: the right one has rows of five choices.
+                        let left_w = (ui.available_width() * 0.40).clamp(340.0, 440.0);
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(|ui| {
+                            ui.set_width(left_w);
+                            feature_card(ui, "KAMERA VE FARE", "ANINDA", CYAN, |ui| {
                                 changed |= toggle_row(ui, "Klavye ve fare", "Kapalı: yalnızca gamepad.", &mut self.s.keyboard);
                                 changed |= toggle_row(ui, "Fareyle kamera", "Fare kamerayı çevirir; Alt basılıyken imleç serbest.", &mut self.s.mouse_look);
                                 changed |= slider_row(ui, "Hassasiyet", "Kameranın fareye tepkisi.", &mut self.s.mouse_sens, 0.25..=4.0);
@@ -1891,9 +1916,14 @@ impl App {
                                     changed |= priority_picker(ui, &mut self.s);
                                 });
                             });
-                            feature_card(&mut r[0], "GÖRÜNTÜ", "YENİDEN BAŞLATINCA", SUNSET, |ui| {
+                            });
+                            ui.add_space(14.0);
+                            ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            feature_card(ui, "GÖRÜNTÜ", "YENİDEN BAŞLATINCA", SUNSET, |ui| {
                                 changed |= self.upscale_ui(ui, true);
                                 changed |= slider_row(ui, "Ortam ışığı", "Karanlık yerlerin aydınlığı.", &mut self.s.ambient, 0.0..=2.0);
+                            });
                             });
                         });
                         self.mark_custom(changed);
@@ -1919,6 +1949,7 @@ impl App {
                                 quit = true;
                             }
                         });
+                    });
                     });
                 });
         });
@@ -2418,7 +2449,8 @@ fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, mine: T, label: 
         .fill(if sel { ACCENT } else { CARD_HI })
         .stroke(Stroke::new(1.0, if sel { ACCENT } else { BORDER }))
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(96.0, 34.0));
+        .min_size(Vec2::new(96.0, 34.0))
+        .wrap_mode(egui::TextWrapMode::Extend);
     let picked = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !sel;
     if picked {
         *v = mine;
