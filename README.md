@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="docs/vl3060/victory-launcher-3060-logo.png" alt="Neon Riptide VI" width="220">
+  <img src="docs/vl3060/neon-riptide-vi-banner.png" alt="Neon Riptide VI" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/vl3060/neon-riptide-vi-logo.png" alt="Neon Riptide VI logo" width="180">
 </p>
 
 <h1 align="center">Neon Riptide VI · v2.3</h1>

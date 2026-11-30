@@ -1,5 +1,13 @@
 # Güncellemeler
 
+## v2.4 · Yeni logo ve güncellemeler sayfası · 30 Kasım 2026
+
+### Launcher
+- **Yeni logo ve simge:** Neon Riptide VI logosu. Mor–pembe "VI", içinde palmiye, altında camgöbeği dalga. Exe, pencere ve görev çubuğu simgesi oldu.
+- **Banner üst şeritte:** launcher'ın üstünde artık Neon Riptide VI banner'ı var. Pencere genişledikçe şerit de büyüyor.
+- **Ana sayfada güncellemeler:** Ana sayfanın en üstünde bir "Güncellemeler" paneli var. Bu depodaki en yeni sürüm notunu ve son değişiklikleri GitHub'dan çekip gösteriyor. Ayrıca "Yenile" düğmesi, "Tüm güncellemeler" ve "GitHub deposu" bağlantıları var. Windows'un kendi curl'üyle çalışıyor; hesap ya da kişisel veri gönderilmiyor.
+- **Düzeltme:** sol menüdeki bilgi satırları artık son menü öğesinin üstüne binmiyor.
+
 ## v2.3 · Neon Riptide VI · 30 Kasım 2026
 
 Proje yeni adıyla: **Neon Riptide VI** (eski adı VIctory Launcher 3060). Launcher penceresi, başlık ve oyun menüsü yeni adı taşıyor.

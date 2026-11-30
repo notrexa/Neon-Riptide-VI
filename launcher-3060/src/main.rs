@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod hw;
+mod news;
 mod runner;
 mod settings;
 
@@ -89,6 +90,10 @@ struct Running {
 
 struct App {
     s: Settings,
+    /// The Neon Riptide VI banner over the top strip, once loaded.
+    banner: Option<egui::TextureHandle>,
+    /// The project's updates from GitHub (home page).
+    news: news::Shared,
     saved: Settings,
     settings_path: PathBuf,
     launcher_dir: PathBuf,
@@ -188,8 +193,15 @@ impl App {
                 ctx.request_repaint();
             });
         }
+        let news_shared: news::Shared = Default::default();
+        {
+            let ctx = cc.egui_ctx.clone();
+            news::fetch(news_shared.clone(), move || ctx.request_repaint());
+        }
         App {
             saved: s.clone(),
+            banner: None,
+            news: news_shared,
             s,
             settings_path,
             launcher_dir,
@@ -528,8 +540,10 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
 
+        // The banner is 3:1; the strip shows its middle band, taller on wider windows.
+        let top_h = (ui.available_width() * 0.18).clamp(150.0, 220.0);
         egui::Panel::top("top")
-            .exact_size(132.0)
+            .exact_size(top_h)
             .frame(egui::Frame::new().fill(BG))
             .show(ui, |ui| self.header(ui));
 
@@ -761,6 +775,27 @@ impl App {
     fn header(&mut self, ui: &mut egui::Ui) {
         let rect = ui.max_rect();
         let p = ui.painter_at(rect);
+        // The Neon Riptide VI banner (3:1), across the strip's width: its
+        // middle band, where the logo and the sun are.
+        if self.banner.is_none()
+            && let Ok(img) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/banner-neon-riptide.png"))
+        {
+            let image = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
+            self.banner = Some(ui.ctx().load_texture("banner", image, egui::TextureOptions::LINEAR));
+        }
+        if let Some(tex) = &self.banner {
+            p.rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
+            let shown_h = rect.width() / 3.0;
+            let part = (rect.height() / shown_h).min(1.0);
+            let (v0, v1) = (0.515 - part / 2.0, 0.515 + part / 2.0);
+            let (v0, v1) = if v0 < 0.0 { (0.0, part) } else if v1 > 1.0 { (1.0 - part, 1.0) } else { (v0, v1) };
+            p.image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, v0), egui::pos2(1.0, v1)), Color32::WHITE);
+            // A thin neon line under it.
+            let line = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 2.0), rect.right_bottom());
+            hgradient(&p, line, ACCENT, CYAN);
+            self.status_chip(&p, rect);
+            return;
+        }
         sunset(&p, rect);
 
         // The name, in neon.
@@ -784,8 +819,11 @@ impl App {
             FontId::proportional(13.5),
             Color32::from_rgb(0xF0, 0xDD, 0xFF),
         );
+        self.status_chip(&p, rect);
+    }
 
-        // State, as a chip at the top right.
+    /// The run's state, as a chip at the top right of the strip.
+    fn status_chip(&self, p: &egui::Painter, rect: egui::Rect) {
         let (col, text) = if let Some(r) = &self.running {
             (GOOD, format!("{} çalışıyor", r.task.label()))
         } else if self.status.starts_with('✖') || self.status.starts_with("Başlatılamadı") {
@@ -815,6 +853,12 @@ impl App {
             };
             nav_item(ui, &mut self.tab, tab, &label, tab.blurb());
             ui.add_space(4.0);
+        }
+        // (Only where there is room below the items: on a short window it stayed
+        // drawn over the last item.)
+        let playing = self.running.as_ref().is_some_and(|r| r.task == Task::Play);
+        if ui.available_height() < if playing { 100.0 } else { 44.0 } {
+            return;
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             if self.running.as_ref().is_some_and(|r| r.task == Task::Play) {
@@ -1019,7 +1063,74 @@ impl App {
         self.settings_path.with_file_name("profiller.json")
     }
 
+    /// The project's updates from GitHub: the newest changelog section and
+    /// the latest commits.
+    fn updates_ui(&mut self, ui: &mut egui::Ui) {
+        let news = self.news.lock().unwrap().clone();
+        let mut refresh = false;
+        feature_card(ui, "GÜNCELLEMELER", "GITHUB", CYAN, |ui| {
+            match &news {
+                news::News::Loading => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("GitHub'dan alınıyor…").color(MUTED));
+                    });
+                }
+                news::News::Failed(why) => {
+                    note(ui, WARN, why);
+                    refresh |= ui.add(neon("Yeniden dene", CYAN, 150.0)).clicked();
+                }
+                news::News::Ready { notes, commits } => {
+                    ui.columns(2, |cols| {
+                        let (l, r) = cols.split_at_mut(1);
+                        let ui = &mut l[0];
+                        for line in notes.iter().take(26) {
+                            if let Some(t) = line.strip_prefix("## ") {
+                                ui.label(RichText::new(t).font(head(18.0)).color(ACCENT));
+                            } else if let Some(t) = line.strip_prefix("### ") {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(t).font(head(14.0)).color(CYAN));
+                            } else {
+                                let t = line.trim_start().trim_start_matches("- ").replace("**", "").replace('`', "");
+                                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                    ui.add(egui::Label::new(RichText::new(format!("• {t}")).size(12.5).color(TEXT)).wrap());
+                                });
+                            }
+                        }
+                        if notes.len() > 26 {
+                            note(ui, MUTED, "…");
+                        }
+                        let ui = &mut r[0];
+                        ui.label(RichText::new("Son değişiklikler").font(head(14.0)).color(CYAN));
+                        ui.add_space(4.0);
+                        for c in commits {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(&c.date).size(12.0).color(MUTED));
+                                ui.hyperlink_to(RichText::new(&c.title).size(12.5).color(TEXT), &c.url);
+                            });
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.hyperlink_to(RichText::new("Tüm güncellemeler").color(CYAN), news::notes_url());
+                        ui.label(RichText::new("·").color(MUTED));
+                        ui.hyperlink_to(RichText::new("GitHub deposu").color(CYAN), news::repo_url());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            refresh |= ui.add(neon("Yenile", CYAN, 110.0)).clicked();
+                        });
+                    });
+                }
+            }
+        });
+        if refresh {
+            let ctx = ui.ctx().clone();
+            news::fetch(self.news.clone(), move || ctx.request_repaint());
+        }
+        ui.add_space(12.0);
+    }
+
     fn home(&mut self, ui: &mut egui::Ui) {
+        self.updates_ui(ui);
         // The profile in use; profiles are chosen and saved on their own page.
         egui::Frame::new()
             .fill(CARD)
@@ -1912,7 +2023,7 @@ fn page_title(ui: &mut egui::Ui, title: &str, blurb: &str) {
 
 fn nav_item(ui: &mut egui::Ui, tab: &mut Tab, mine: Tab, label: &str, blurb: &str) {
     let sel = *tab == mine;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 54.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hot = ui.ctx().animate_bool_responsive(resp.id, sel || resp.hovered());
     let p = ui.painter();
@@ -1924,13 +2035,13 @@ fn nav_item(ui: &mut egui::Ui, tab: &mut Tab, mine: Tab, label: &str, blurb: &st
         p.rect_filled(bar, CornerRadius::same(2), ACCENT);
     }
     p.text(
-        rect.min + Vec2::new(16.0, 9.0),
+        rect.min + Vec2::new(16.0, 7.0),
         egui::Align2::LEFT_TOP,
         label,
         head(16.0),
         if sel { ACCENT } else { TEXT },
     );
-    p.text(rect.min + Vec2::new(16.0, 31.0), egui::Align2::LEFT_TOP, blurb, FontId::proportional(12.0), MUTED);
+    p.text(rect.min + Vec2::new(16.0, 27.0), egui::Align2::LEFT_TOP, blurb, FontId::proportional(12.0), MUTED);
     if resp.clicked() {
         *tab = mine;
     }
