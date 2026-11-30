@@ -10,7 +10,7 @@
   - Üstünde Neon Riptide VI banner'ı var.
   - Sağdaki "Görüntü" kartı genişledi; mod ve kat seçenekleri artık taşmıyor, alttaki düğmeler kesilmiyor.
   - Seçenek düğmelerinin yazıları ("Performans" gibi) artık iki satıra bölünmüyor.
-- **OptiScaler / DLSS Enabler yalnızca oyuna:** `version.dll` olarak dururken launcher'ın içine de yükleniyordu; F1 menüsü açılınca launcher'ı kapatıyordu. Artık `OptiScaler.dll` adıyla duruyor, katman onu oyunda kendisi yüklüyor (`VICTORY_PRELOAD_DLLS`). Önce OptiScaler, sonra MFG Unlocker yükleniyor.
+- **OptiScaler / DLSS Enabler yalnızca oyuna:** `version.dll` olarak dururken launcher'ın içine de yükleniyordu; F1 menüsü açılınca launcher'ı kapatıyordu. Artık `winhttp.dll` adıyla duruyor: DLSS Enabler'ın kabul ettiği bir ad (psapi, version, winhttp, winmm, dbghelp, dxgi), launcher'ın hiç yüklemediği ve oyunun açılışta kendisinin yüklediği bir ad. Katman onu ayrıca kendisi de yüklüyor (`VICTORY_PRELOAD_DLLS`); önce OptiScaler, sonra MFG Unlocker. (`OptiScaler.dll` adıyla DLSS Enabler "Proxy has an incompatible file name" diyip açılmıyordu.)
 
 ### v2'den bu yana (özet)
 - **Katman:** foxhound tabanı ve bizim 16 GB düzeltmelerimiz:

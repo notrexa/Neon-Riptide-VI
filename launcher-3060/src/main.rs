@@ -381,22 +381,31 @@ impl App {
         if task == Task::Play
             && let Some(dir) = emu.parent()
         {
-            // OptiScaler (DLSS Enabler) first, as it would load as version.dll at
-            // the start; it too broke this launcher's windows when beside it as
-            // version.dll (the F1 menu's window closed the launcher, 2026-11-30).
+            // OptiScaler / DLSS Enabler sit beside the layer as winhttp.dll: a name
+            // they accept (DLSS Enabler refuses any other than psapi, version,
+            // winhttp, winmm, dbghelp, dxgi) that the layer imports, so Windows
+            // loads them into the game at its start, and this launcher never
+            // loads (as version.dll it closed the launcher when the F1 menu
+            // opened, 2026-11-30). MFG Unlocker, under its own name, is loaded
+            // by the layer.
             let found = |n: &str| Some(dir.join(n)).filter(|p| p.is_file()).map(|p| p.display().to_string());
-            let mods: Vec<String> = ["OptiScaler.dll", "MFGUnlocker.dll"].iter().filter_map(|n| found(n)).collect();
             if self.s.layer.nvidia_based() {
-                // VIctory-NVIDIA loads one mod, VICTORY_MFG_UNLOCKER_DLL; VICTORY_PRELOAD_DLLS
-                // is passed too, for a build of it that reads it.
+                // VIctory-NVIDIA loads its one mod from VICTORY_MFG_UNLOCKER_DLL.
                 if let Some(mfg) = found("MFGUnlocker.dll") {
                     env.push(("VICTORY_MFG_UNLOCKER_DLL".into(), mfg));
                 }
-                if let Some(opti) = found("OptiScaler.dll") {
-                    env.push(("VICTORY_PRELOAD_DLLS".into(), opti));
+            } else {
+                // Ours loads both itself, OptiScaler first (also if the game's own
+                // imports did not bring winhttp.dll in yet).
+                let mods: Vec<String> = ["winhttp.dll", "MFGUnlocker.dll"].iter().filter_map(|n| found(n)).collect();
+                if !mods.is_empty() {
+                    env.push(("VICTORY_PRELOAD_DLLS".into(), mods.join(";")));
                 }
-            } else if !mods.is_empty() {
-                env.push(("VICTORY_PRELOAD_DLLS".into(), mods.join(";")));
+            }
+            for wrong in ["OptiScaler.dll", "version.dll", "winmm.dll", "dxgi.dll"] {
+                if dir.join(wrong).is_file() {
+                    self.push(Stream::Launcher, format!("⚠ {wrong}: bu adla mod oyuna yüklenmez ya da launcher'ı bozar; OptiScaler / DLSS Enabler için adını winhttp.dll yap."));
+                }
             }
             // VIctory-NVIDIA's FSR frame generation reads AMD's DLLs from this folder.
             if self.s.layer.nvidia_based() && dir.join("fsr").is_dir() {
