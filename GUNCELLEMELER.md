@@ -1,5 +1,21 @@
 # Güncellemeler
 
+## v4.0 · Neon Riptide VI · 2 Aralık 2026
+
+### Katman (`foxhound` + Leila + Hydra yamaları)
+- **Çökme ve kararlılık:** `draw.rs` içindeki `quiet_budget` `clamp(min > max)` paniği giderildi; 16 GB RAM'de ani doku sıçramasına yol açan `VICTORY_TEXTURE_CATCHUP=1` Hız paketinden çıkarıldı.
+- **16 Leila yaması (GPL-3.0):** Eşli `wave64` öykünmesi (`0008`), açık su 16×16 düzeltmesi + VRAM bütçe kapısı (`0004`, `VICTORY_WATER_TILE_SLOTS` önbellek anahtarıyla), 16 GB RAM sıkışınca sayfaları Windows'a geri verme (`0012`), statik örnekleyicili pipeline kütüphanesi (`0006`), bekleyen doku slotlarının nötr gri okunması (`0022`), toplu tazeleme/15 sn tarama/küçük kopyalarda beklemesiz devam/AVX2/kelime kelime yazma izleme (`0007`, `0010`, `0026–0030`) ve zemin/ayna/NaN görüntü düzeltmeleri (`0021`, `0023–0025`).
+- **Bellek sınıfına göre geri kopyalama (`VICTORY_UNIFIED_BACK`):** Oyunun CPU'dan okumadığı GPU yazıları RAM'e geri kopyalanmaz (geri kopyalama 21,2 MB → 0,6 MB/kare).
+- **`watch.rs` kilit hızlandırması:** Tek geçişli `ask_once`, atomik `KEPT` hızlı yolu ve $O(\log N)$ `ahead_contains` ikili araması (50/50 birim testi geçti).
+- **Hydra bayt kontrollü RAGE 9 LOD / motor kalitesi (`ToLIManl/VIctory-Hydra`, GPL-3.0):** `victory-loader` içine `VICTORY_LOD_SCALE`, `VICTORY_SMALL_CULL`, `VICTORY_VEHICLE_LOD_BIAS`, `VICTORY_LOW_SHADOWS`, gölge/ağaç/sis/akış havuzu yamaları eklendi (9/9 test).
+- **`F3` Araba WASD modu (`gameinput.rs`):** Oyun içinde `F3` ile `W`=gaz, `S`=fren/geri, `Space`=el freni modu açılıp kapatılır.
+
+### Launcher ve Profil
+- `VIctory-NVIDIA` seçenekleri ve ölü değişkenler temizlendi (eski ayarlar otomatik olarak `foxhound` katmanına geçer).
+- **Grafik** sayfasına Hydra LOD/gölge/sis kontrolleri ve başlatmada `MFGUnlocker.dll` + `winhttp.dll` çakışma uyarısı eklendi.
+- GTA PC tuş haritası, Türkçe karaktersiz `Streamline` yolu, `Borderless` + 2X FG + küçük doku paketleri (`32 MB`, `6 ms`) profili ayarlandı; `low_volumetric` beyaz kare bloklara yol açtığı için kapalı bırakıldı.
+- Ayrıntılı özet ve ölçümler: [GELISME-BELGESI.md](GELISME-BELGESI.md).
+
 ## v3.0 · Neon Riptide VI · 30 Kasım 2026
 
 İlk derlenmiş sürüm: **Releases** sayfasında hazır `NeonRiptideVI.exe` (launcher) ve `victory.exe` (katman) var. Aşağıda v2'den bu yana gelen her şeyin özeti.

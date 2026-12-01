@@ -351,6 +351,17 @@ pub fn run(
         let patched = done.iter().filter(|d| **d == Patched::Done).count();
         println!("hang watchdog: {patched} of {} branches into the title's deliberate crash turned off", SITES.len());
     }
+    // Verified RAGE 9 engine quality & LOD overrides (from VIctory-Hydra, GPL-3.0):
+    // VICTORY_LOD_SCALE, VICTORY_SMALL_CULL, VICTORY_VEHICLE_LOD_BIAS,
+    // VICTORY_LOW_SHADOWS, VICTORY_LOW_VOLUMETRIC, VICTORY_TREE_QUALITY, etc.
+    #[cfg(windows)]
+    if execute {
+        let size = image.info().size_of_image as usize;
+        // SAFETY: the image stays mapped and nothing of it has run yet.
+        unsafe {
+            victory_loader::engine::apply_asked(image.base(), size);
+        }
+    }
     if !execute {
         println!("not executing (pass --execute to start the title)");
         return Ok(());

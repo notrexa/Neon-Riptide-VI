@@ -852,6 +852,11 @@ pub(crate) static HEAP_TEXTURES_WAITING: AtomicU64 = AtomicU64::new(0);
 /// Passes that made no texture because the card had no room
 /// (`crate::resource::room`), for the memory line.
 pub(crate) static HEAP_TEXTURES_FULL: AtomicU64 = AtomicU64::new(0);
+/// Looks of the pass over textures picked by index at a slot whose host
+/// copy found no place in a block while the card had no room for a new one
+/// (`crate::pool::gate`): the slot stayed due. Since the start, and since
+/// the last line of the log.
+pub(crate) static HEAP_TEXTURES_NO_PLACE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Frames after a whole upload of a texture picked by index at which its
 /// memory is looked at again, each counted from the look before.
@@ -1778,6 +1783,63 @@ impl State {
             .find(|h| h.index(handle).is_some())
     }
 
+    /// The draw that makes a mirror view's material mask reads the view's
+    /// colour: the 2D texture of 8 bits a channel among its tables' views.
+    fn mirror_colour(&self, p: &HostPipeline) {
+        for stage in &p.stages {
+            let t = stage.translated();
+            for u in t.used.iter().filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table) {
+                let Some(Root::Table(table)) = self.roots_ref(false).get(usize::from(u.slot)) else {
+                    continue;
+                };
+                let Some(view) = crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4) else {
+                    continue;
+                };
+                let view = crate::descriptor::host::placed_texture(&view).unwrap_or(view);
+                let View::Shader(resource, _) = view else {
+                    continue;
+                };
+                let Some(texture) = crate::resource::host_resource(resource as This) else {
+                    continue;
+                };
+                // SAFETY: a live resource.
+                let d = unsafe { texture.GetDesc() };
+                if d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && matches!(d.Format.0, 27..=29) {
+                    crate::mirror::note_colour(resource);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Before the sky is drawn into a mirror view's lit image (this draw's
+    /// first target): the light around, added there within the draw's
+    /// scissor. True if the pass was recorded (it leaves its own state on
+    /// the host list).
+    fn mirror_light(&self, list: &HostList) -> bool {
+        const RENDER_TARGET: u32 = 0x4;
+        const PIXEL_SHADER_RESOURCE: u32 = 0x80;
+        let (Some(&lit), Some(colour)) = (self.targets.first(), crate::mirror::colour()) else {
+            return false;
+        };
+        if crate::mirror::level() == 0.0 || colour == lit {
+            return false;
+        }
+        let rect = match (self.scissors.first(), self.viewports.first()) {
+            (Some(rect), _) => *rect,
+            (None, Some(v)) => RECT {
+                left: v.TopLeftX as i32,
+                top: v.TopLeftY as i32,
+                right: (v.TopLeftX + v.Width) as i32,
+                bottom: (v.TopLeftY + v.Height) as i32,
+            },
+            (None, None) => return false,
+        };
+        crate::list::ensure_state(list, lit as This, RENDER_TARGET);
+        crate::list::ensure_state(list, colour as This, PIXEL_SHADER_RESOURCE);
+        crate::mirror::light(list, lit as This, colour as This, rect)
+    }
+
     /// Brings the host list up to date for a draw; false if the draw cannot
     /// run on the host.
     fn prepare(&mut self, list: &HostList, indexed: bool) -> bool {
@@ -1800,6 +1862,20 @@ impl State {
         if p.rects && self.topology != RECTANGLES {
             // Its geometry stage would turn each triangle into a rectangle.
             once!("a rectangle pipeline drawn with another topology");
+        }
+        // A mirror's view (`crate::mirror`): the draw that makes its material
+        // mask names the image of its surfaces' colour; right before the sky
+        // is drawn into its lit image the light around is added there (the
+        // view's own lighting has the sun's alone without the title's rays).
+        if let Some(part) = p.stages.iter().find_map(|s| s.shader.mirror) {
+            match part {
+                crate::mirror::Part::Mask => self.mirror_colour(p),
+                crate::mirror::Part::Sky => {
+                    if self.mirror_light(list) {
+                        self.replay(list);
+                    }
+                }
+            }
         }
         if !self.bind(list, p, false) {
             return false;
@@ -3458,6 +3534,27 @@ impl State {
                 served = false;
                 break;
             }
+            // The card has no room for a new block of textures
+            // (`crate::pool::gate`): the host copy this slot wants is made
+            // first, before anything of the slot changes. If no block there
+            // is has a place for it, it is not made and the slot waits as
+            // one without room does: it shows what it showed, and is looked
+            // at again after 1, 2, 4, ... frames, at most about four
+            // seconds. (A bake cannot wait: its textures get their block.)
+            if room && crate::pool::full() && !baking && sync.is_none() && !required {
+                let wanted = held.as_ref().and_then(crate::descriptor::host::placed_texture).or_else(|| held.clone());
+                if let Some(View::Shader(wanted, _)) = wanted
+                    && crate::resource::title_fills(wanted as This)
+                    && let (None, true) = crate::pool::waiting(|| crate::resource::host_resource(wanted as This))
+                {
+                    for count in &HEAP_TEXTURES_NO_PLACE {
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }
+                    outcome(slot_outcome::HELD);
+                    tells.tell(index, write, Told::Later(frame, most));
+                    continue;
+                }
+            }
             // A slot that shows the texture by an earlier view of it (one
             // from another level) goes on doing so until the upload of what
             // the new one shows has run.
@@ -3788,6 +3885,9 @@ impl State {
             once!("a dispatch with a graphics pipeline");
             return;
         }
+        if self.sky_miss_left_out(p) {
+            return;
+        }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             // A stage of the structure builder that cannot be bound is a
@@ -3834,6 +3934,36 @@ impl State {
         }
     }
 
+    /// Which surfaces a dispatch of the reflections' miss program (`CS_RayMiss`) is of: its first
+    /// root constant (`crate::ambient::MISS_OPAQUE`, `MISS_ALPHA`, then water's); `u32::MAX` if unknown.
+    fn miss_layer(&self, p: &HostPipeline) -> u32 {
+        p.stages
+            .first()
+            .map(|s| s.translated())
+            .and_then(|t| t.used.iter().find(|u| u.root == RootType::Constants))
+            .and_then(|u| match self.roots_ref(true).get(usize::from(u.slot)) {
+                Some(Root::Constants(c)) => c.first().copied(),
+                _ => None,
+            })
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Whether this dispatch of `p` is the reflections' miss program for opaque or transparent
+    /// surfaces, which is left out (`VICTORY_RAYMISS_KEEP=1`: run, as before). Without the
+    /// ray-tracing structures nearly every ray the screen-space march does not resolve reaches it,
+    /// and it gives each the sky's light: on floors seen at a grazing angle, a white grain the
+    /// title's denoiser cannot smooth (play session 2026-11-27, the house's parquet). Left out,
+    /// those rays keep what the screen-space passes found. Water's are kept: without them its
+    /// reflections hold earlier frames' bytes. Leila: with the structures built
+    /// (`VICTORY_BVH_BUILDER=1`) a ray that reaches it did miss everything, and it runs.
+    fn sky_miss_left_out(&self, p: &HostPipeline) -> bool {
+        static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        !*KEEP.get_or_init(|| crate::switch::on("VICTORY_RAYMISS_KEEP"))
+            && p.stages.first().and_then(|s| s.shader.ambient) == Some(crate::ambient::Role::Miss)
+            && matches!(self.miss_layer(p), crate::ambient::MISS_OPAQUE | crate::ambient::MISS_ALPHA)
+            && !crate::pipeline::builder_runs()
+    }
+
     /// The stand-in for the indirect light after a dispatch of `p`
     /// (`crate::ambient`). Whether it recorded anything.
     fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
@@ -3845,15 +3975,7 @@ impl State {
         // constant): water's reflections are left as they are (the depth
         // here is of what lies under it).
         let layer = match role {
-            Role::Miss => t
-                .used
-                .iter()
-                .find(|u| u.root == RootType::Constants)
-                .and_then(|u| match self.roots_ref(true).get(usize::from(u.slot)) {
-                    Some(Root::Constants(c)) => c.first().copied(),
-                    _ => None,
-                })
-                .unwrap_or(u32::MAX),
+            Role::Miss => self.miss_layer(p),
             _ => 0,
         };
         // The alpha layer only with VICTORY_AMBIENT_SPECULAR_ALPHA=1: its pixels
@@ -3875,6 +3997,10 @@ impl State {
         else {
             return false;
         };
+        // The title resources of the shader views found, by their handle: the
+        // depth the pass reads is made readable before it runs (it may still
+        // be in the depth-read state the title's draws left it in).
+        let found_views: std::cell::RefCell<Vec<(u64, usize)>> = std::cell::RefCell::default();
         let entry = |kind: ResourceType, (slot, offset): (u8, u32)| {
             t.used.iter().find(|u| {
                 u.kind == kind && u.root == RootType::Table && (u.slot, u.table_offset_dwords) == (slot, offset)
@@ -3898,7 +4024,11 @@ impl State {
             let host = crate::resource::host_resource(resource as This)?;
             // SAFETY: a live resource.
             let desc = unsafe { host.GetDesc() };
-            Some((desc, heap.gpu_handle((start + offset * 4) / 32)))
+            let handle = heap.gpu_handle((start + offset * 4) / 32);
+            if kind == ResourceType::Srv {
+                found_views.borrow_mut().push((handle.ptr, resource));
+            }
+            Some((desc, handle))
         };
         let at = match role {
             Role::Resolve => LIGHT,
@@ -4048,6 +4178,7 @@ impl State {
                         continue;
                     }
                     let found = (d, heap.gpu_handle((start + offset * 4) / 32));
+                    found_views.borrow_mut().push((found.1.ptr, resource));
                     match d.Format {
                         DXGI_FORMAT_R32G8X24_TYPELESS | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => {
                             static WIDE: AtomicU64 = AtomicU64::new(0);
@@ -4130,6 +4261,19 @@ impl State {
                 crate::ambient::note_miss(MissNote::NotReady);
             }
             return false;
+        }
+        // The depth the pass reads (Resolve and Miss; Radiance and Air read
+        // none): a shader resource, and still depth-read for the title's
+        // draws that test it (D3D12 debug layer message 538 otherwise). A
+        // texture that is no depth target takes the shader states only.
+        let depth_title = found_views.borrow().iter().find(|(h, _)| *h == depth.ptr).map(|&(_, r)| r);
+        if let Some(resource) = depth_title {
+            let state = if seen.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) {
+                DEPTH_READ | SHADER_RESOURCE
+            } else {
+                SHADER_RESOURCE
+            };
+            crate::list::ensure_state(list, resource as This, state);
         }
         let ran = crate::ambient::after(list, role, &Views {
             image,
@@ -5211,6 +5355,10 @@ impl State {
             crate::pipeline::note_drop(self.pipeline as This);
             return false;
         };
+        if kind == DISPATCH && self.sky_miss_left_out(p) {
+            once!("reflections' miss program left out for opaque and transparent surfaces (VICTORY_RAYMISS_KEEP=1 runs it)");
+            return false;
+        }
         // Indirect rectangles (the title's tiled lighting, 256
         // indirect draws a frame, makes their corners from the vertex
         // number) are completed by the pipeline's geometry stage: the
@@ -6072,7 +6220,7 @@ fn quiet_budget(
         if n.is_power_of_two() {
             tracing::info!(passes = n, last_draws, due, "a quiet frame (a menu): the texture pass takes more of it");
         }
-        ((per_frame * 4).clamp(per_frame, 256 * MIB), span * 2)
+        (per_frame.saturating_mul(4).min((256 * MIB).max(per_frame)), span * 2)
     } else {
         (per_frame, span)
     }
@@ -6103,7 +6251,7 @@ fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{adaptive_stage, fuller, quiet_frame, staging_budget_per_frame};
+    use super::{adaptive_stage, fuller, quiet_budget, quiet_frame, staging_budget_per_frame};
 
     #[test]
     fn a_menu_frame_is_quiet_and_the_world_is_not() {
@@ -6112,6 +6260,17 @@ mod tests {
         assert!(!quiet_frame(5500, 400));
         assert!(!quiet_frame(u64::MAX, 400));
         assert!(!quiet_frame(89, 0));
+    }
+
+    #[test]
+    fn a_quiet_frame_never_takes_less_than_its_stage() {
+        // 2026-12-01: a stage of 384 MB on a menu frame panicked in clamp
+        // (min > max); it keeps its own 384 MB now, and 64 MB grows to 256.
+        const MIB: u64 = 1 << 20;
+        let span = std::time::Duration::from_millis(8);
+        assert_eq!(quiet_budget(384 * MIB, span, 89, 5, false).0, 384 * MIB);
+        assert_eq!(quiet_budget(64 * MIB, span, 89, 5, false).0, 256 * MIB);
+        assert_eq!(quiet_budget(384 * MIB, span, 5500, 5, false).0, 384 * MIB);
     }
 
     #[test]

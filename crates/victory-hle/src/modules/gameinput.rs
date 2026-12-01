@@ -322,6 +322,35 @@ fn fallback_with(keys: &[KeyState], mouse: &Mouse, c: &Controls) -> PadState {
     if mouse.x.hypot(mouse.y) > pad.right_x.hypot(pad.right_y) {
         (pad.right_x, pad.right_y) = (mouse.x, mouse.y);
     }
+    // F3 (0x72) toggles Driving WASD mode: W = gas (RT), S = brake/reverse (LT),
+    // Space = handbrake (RB), A/D = steering.
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static DRIVE_MODE: AtomicBool = AtomicBool::new(false);
+        static F3_WAS_DOWN: AtomicBool = AtomicBool::new(false);
+        let f3 = has(0x72);
+        let was = F3_WAS_DOWN.swap(f3, Ordering::Relaxed);
+        if f3 && !was {
+            let on = !DRIVE_MODE.fetch_xor(true, Ordering::Relaxed);
+            tracing::info!(
+                "controls: araba WASD modu {} (W=gaz, S=fren/geri, Space=el freni; kapatmak için F3)",
+                if on { "ACIK" } else { "KAPALI" }
+            );
+        }
+        if DRIVE_MODE.load(Ordering::Relaxed) {
+            if has(b'W') {
+                pad.right_trigger = 1.0;
+                pad.left_y = 0.0;
+            }
+            if has(b'S') {
+                pad.left_trigger = 1.0;
+                pad.left_y = 0.0;
+            }
+            if has(0x20) {
+                pad.buttons = (pad.buttons & !A) | RIGHT_SHOULDER;
+            }
+        }
+    }
     pad
 }
 

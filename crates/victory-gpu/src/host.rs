@@ -2999,6 +2999,38 @@ fn fill_is_titles(src: usize, len: usize) -> bool {
     on && len <= SMALL && (crate::watch::written_since_taken(src, len) || !crate::watch::landed_lately(src, len, 600))
 }
 
+/// Whether a copy at its place in a list ([`place`]) into bytes that flights in the air may write is taken for
+/// the title's own: title memory takes it at submission, as with nothing in the air, and the steps of the
+/// submission that read its destination on the CPU do not wait for the flights (`VICTORY_PLACED_TITLE=1`; off
+/// by default).
+///
+/// The title copies a few hundred bytes of constants a frame into its ring, in the heap that the skinning
+/// passes declare written as a whole, and fills a constant buffer from them in the same submission. The copy
+/// was left to the card alone, so the fill stood until every flight had landed: on an RTX 2060 SUPER (Leila,
+/// 2026-11-28, the first mission) 30 to 52 ms a frame of the submitting thread's 93 to 131, the frame line's
+/// "title memory read ... a fill of upload memory", with 0.29 submissions a frame refused for the card's steps.
+///
+/// `declared`: whether a flight in the air declares the destination at all. Where none does, nothing in the
+/// air can write it, whatever landed there before, so only the copy's source is in question
+/// ([`fill_is_titles`]). Where one does, the destination counts as the title's while no shader's write went
+/// into it in the last 600 frames. `VICTORY_PLACED_UNDECLARED=0`: the last 600 frames asked of every
+/// destination.
+///
+/// The reference of the destination's host copy is left as it is (it takes the bytes when this submission
+/// lands, [`place::Placed::prepare`]): a flight ahead of it, whose snapshot holds the bytes from before the
+/// copy, finds them equal to the reference and puts nothing over the copy in title memory.
+///
+/// What can go wrong: a flight in the air whose shader does write those bytes, for the first time in 600
+/// frames, lands after the copy was taken: title memory holds its bytes, not the copy's, until this submission
+/// lands (the card has them in the right order all along).
+fn placed_is_titles(dst: usize, len: usize, declared: bool) -> bool {
+    const SMALL: usize = 64 << 10;
+    static ON: OnceLock<bool> = OnceLock::new();
+    let on = *ON.get_or_init(|| std::env::var_os("VICTORY_PLACED_TITLE").is_some_and(|v| v == "1"));
+    on && len <= SMALL
+        && (!declared && crate::toggled!("VICTORY_PLACED_UNDECLARED") || !crate::watch::landed_lately(dst, len, 600))
+}
+
 /// Diagnostics: the waits for flights, by what waited, why it was not done
 /// on the card ([`card_steps`]), its bytes, and the declared write it lies
 /// in (start, bytes).
@@ -5852,7 +5884,7 @@ impl Host {
             }
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
-        } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + 1500 {
+        } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + self.sweep_every_ms() {
             // With the present sent ahead nothing else brings a moment
             // with nothing in the air: one is made for the sweep.
             self.settle(&mut submitted, WHY_SYNC);
@@ -7900,11 +7932,27 @@ impl HostList {
                         crate::heap_marks::prep_wrote();
                     }
                     let free = !touches(air, p.src, p.src + p.len) && !touches(air, p.dst, p.dst + p.len);
+                    // Under flights' declared writes, but the title's own by what has landed there
+                    // (`placed_is_titles`).
+                    let titles = !free && p.titles(air);
                     batch.fill();
-                    if free {
+                    if free || titles {
                         batch.title_written();
                     }
-                    if let Some(bytes) = p.prepare(free) {
+                    if titles {
+                        static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                        let n = TAKEN.fetch_add(1, Ordering::Relaxed) + 1;
+                        if n.is_power_of_two() {
+                            tracing::info!(
+                                n,
+                                dst = format_args!("{:#x}", p.dst),
+                                src = format_args!("{:#x}", p.src),
+                                len = p.len,
+                                "a copy at its place taken for the title's own under flights' declared writes: what reads it on the CPU does not wait for them (VICTORY_PLACED_TITLE)"
+                            );
+                        }
+                    }
+                    if let Some(bytes) = p.prepare(free, titles) {
                         batch.placed.push((p.shadow.clone(), p.dst, bytes));
                     }
                     (started, p.len)
@@ -8694,16 +8742,43 @@ impl Batch {
         let _flush = crate::timeline::span("refreshes of copies");
         let started = std::time::Instant::now();
         let before = [0, 2].map(|i| PREPARING[i].load(Ordering::Relaxed));
-        // Those known to copy nothing are said so here, unless they are very
-        // many: then beside the others.
+        // Those known to copy nothing are left out before the write watch is
+        // asked ahead, so their ranges are not asked about. A few are looked at
+        // here; very many on all threads (Leila: they were looked at beside the
+        // others, after the asking, which then took in every one of their
+        // ranges: 6,516 of a frame's 7,593 refreshes copied nothing, RTX 2060
+        // SUPER, 2026-11-29).
         const FEW: usize = 256;
         let mut spans = spans;
-        let many = spans.len() > FEW;
-        if !many {
-            let all = spans.len();
-            spans.retain(|(shadow, from, to)| !shadow.nothing_new(*from, *to - *from));
-            FLUSHES[2].fetch_add((all - spans.len()) as u64, Ordering::Relaxed);
+        let all = spans.len();
+        if all <= FEW {
+            let journal = crate::watch::read_journal();
+            spans.retain(|(shadow, from, to)| !shadow.nothing_new_with(&journal, *from, *to - *from));
+        } else {
+            use std::sync::atomic::AtomicBool;
+            let shared = std::sync::Arc::new(std::mem::take(&mut spans));
+            let nothing: std::sync::Arc<Vec<AtomicBool>> = std::sync::Arc::new((0..all).map(|_| AtomicBool::new(false)).collect());
+            {
+                let (shared, nothing) = (shared.clone(), nothing.clone());
+                crate::shadow::wide_chunks(all, 64, move |range| {
+                    let journal = crate::watch::read_journal();
+                    for i in range {
+                        let (shadow, from, to) = &shared[i];
+                        if shadow.nothing_new_with(&journal, *from, *to - *from) {
+                            nothing[i].store(true, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+            spans = std::sync::Arc::try_unwrap(shared).unwrap_or_else(|s| (*s).clone());
+            let mut at = 0;
+            spans.retain(|_| {
+                let keep = !nothing[at].load(Ordering::Relaxed);
+                at += 1;
+                keep
+            });
         }
+        FLUSHES[2].fetch_add((all - spans.len()) as u64, Ordering::Relaxed);
         let ahead = spans.len() > 1;
         if ahead {
             let ranges: Vec<(usize, usize)> = spans.iter().filter(|r| r.0.asked_ahead()).map(|r| (r.1, r.2)).collect();
@@ -8717,10 +8792,6 @@ impl Batch {
                 return;
             };
             let (shadow, from, to) = &spans[i];
-            if many && shadow.nothing_new(*from, *to - *from) {
-                FLUSHES[2].fetch_add(1, Ordering::Relaxed);
-                return;
-            }
             Self::update(shadow, *from, *to);
         });
         if ahead {
@@ -8844,7 +8915,10 @@ impl Batch {
         if light && self.refreshes.len() <= FEW {
             let started = std::time::Instant::now();
             let all = self.refreshes.len();
-            self.refreshes.retain(|(shadow, from, to)| !shadow.nothing_new(*from, *to - *from));
+            {
+                let journal = crate::watch::read_journal();
+                self.refreshes.retain(|(shadow, from, to)| !shadow.nothing_new_with(&journal, *from, *to - *from));
+            }
             PREPARING[0].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
             FLUSHES[2].fetch_add((all - self.refreshes.len()) as u64, Ordering::Relaxed);
         }
@@ -8870,15 +8944,43 @@ impl Batch {
             let before = PREPARING[0].load(Ordering::Relaxed);
             FLUSHES[3].fetch_add(self.refreshes.len() as u64, Ordering::Relaxed);
             if light {
-                // A number to a free thread, not a job to each copy.
+                // Claim chunks of copies per atomic increment, hold one shared
+                // journal read guard across each chunk's `nothing_new` checks,
+                // drop the guard before any `update` (which may write the
+                // journal), and flush the skipped count once per chunk.
+                const CHUNK: usize = 32;
                 let refreshes = std::mem::take(&mut self.refreshes);
-                crate::shadow::wide_each(refreshes.len(), move |i| {
-                    let (shadow, from, to) = &refreshes[i];
-                    if refreshes.len() > FEW && shadow.nothing_new(*from, *to - *from) {
-                        FLUSHES[2].fetch_add(1, Ordering::Relaxed);
+                let check_noop = refreshes.len() > FEW;
+                crate::shadow::wide_chunks(refreshes.len(), CHUNK, move |range| {
+                    if !check_noop {
+                        for i in range {
+                            let (shadow, from, to) = &refreshes[i];
+                            Self::update(shadow, *from, *to);
+                        }
                         return;
                     }
-                    Self::update(shadow, *from, *to);
+                    let mut dirty = [0usize; CHUNK];
+                    let mut dirty_n = 0usize;
+                    let mut skipped = 0u64;
+                    {
+                        let journal = crate::watch::read_journal();
+                        for i in range {
+                            let (shadow, from, to) = &refreshes[i];
+                            if shadow.nothing_new_with(&journal, *from, *to - *from) {
+                                skipped += 1;
+                            } else {
+                                dirty[dirty_n] = i;
+                                dirty_n += 1;
+                            }
+                        }
+                    }
+                    if skipped > 0 {
+                        FLUSHES[2].fetch_add(skipped, Ordering::Relaxed);
+                    }
+                    for &i in &dirty[..dirty_n] {
+                        let (shadow, from, to) = &refreshes[i];
+                        Self::update(shadow, *from, *to);
+                    }
                 });
             } else {
                 let jobs: Vec<Box<dyn FnOnce() + Send>> = self
@@ -9480,6 +9582,7 @@ impl Meter {
         );
         crate::indirect::merge::line(frames);
         crate::shadow::exact_line(frames);
+        crate::shadow::class_line(frames);
         crate::descriptor::sync_line(frames);
         late_line(frames);
         crate::queue::behind_line(frames);
@@ -9593,7 +9696,7 @@ impl Meter {
                     crate::descriptor::host::STALE[4].load(Ordering::Relaxed)
                 );
                 // What the queue's room test (`crate::resource::room`) weighs.
-                if let Some([budget, used, blocks, buffers, targets, line]) =
+                if let Some([budget, used, blocks, buffers, targets, line, by_gate, to_come, block_room]) =
                     crate::resource::room_terms(host().and_then(|h| h.video_memory()))
                 {
                     let weighed = used.saturating_sub(blocks) + buffers + targets;
@@ -9602,7 +9705,37 @@ impl Meter {
                          card copies of title buffers + {targets} MB kept for render targets = {weighed} MB against a line of \
                          {line} MB ({:.1} % of a budget of {budget} MB): {}",
                         line as f64 * 100.0 / budget.max(1) as f64,
-                        if weighed < line { "room" } else { "no room, new textures wait" }
+                        if by_gate < line {
+                            "room"
+                        } else if weighed < line {
+                            "no room in the texture blocks and none for a new block, new textures wait"
+                        } else {
+                            "no room, new textures wait"
+                        }
+                    );
+                    // The gate on new blocks (`crate::pool::gate`) and how
+                    // full the blocks are.
+                    let [n, free, q0, h0, q1, h1, q2, h2, q3, h3, given] = crate::pool::fill();
+                    let [made, not_made, past] = crate::pool::BLOCKS.each_ref().map(|b| b.load(Ordering::Relaxed));
+                    let no_place = crate::draw::HEAP_TEXTURES_NO_PLACE[0].load(Ordering::Relaxed);
+                    let no_place_now = crate::draw::HEAP_TEXTURES_NO_PLACE[1].swap(0, Ordering::Relaxed);
+                    tracing::info!(
+                        "texture blocks{}: {n} blocks ({} MB), {} MB of them free; by how full: {q0} under a quarter (they hold {} \
+                         MB), {q1} up to a half ({} MB), {q2} up to three quarters ({} MB), {q3} fuller ({} MB); a new block: {used} \
+                         MB in use + 64 MB + {buffers} MB kept for card copies of title buffers + {to_come} MB of render targets \
+                         still to come = {} MB against the line of {line} MB: {}; since the start {made} blocks made, {not_made} \
+                         blocks not made for want of room, {past} made without room for textures that could not wait, {given} \
+                         given back; textures waiting for a place: {no_place_now} looks since the last line, {no_place} since the \
+                         start",
+                        if crate::pool::gate() { "" } else { " (VICTORY_POOL_GATE=0: a block is made whenever none has room)" },
+                        n * 64,
+                        free >> 20,
+                        h0 >> 20,
+                        h1 >> 20,
+                        h2 >> 20,
+                        h3 >> 20,
+                        used + 64 + buffers + to_come,
+                        if block_room != 0 { "one may be made" } else { "none is made, textures take the free pieces" },
                     );
                 }
                 let [looks, mapped, same, staged, all, made, views] =
@@ -10354,6 +10487,47 @@ impl Host {
     /// bytes: the budget and the use of the card's own memory, then of the
     /// PC's memory shared with the card (where the system moves what does
     /// not fit on the card).
+    /// How long between sweeps made behind flights ([`late_free_present`]).
+    /// Each settles everything in the air first, and that frame took 36 to
+    /// 82 ms instead of ~31 on an RTX 5070 Ti: at every 1.5 s, the 0.7
+    /// frames a second over 50 ms that made the prison stutter; without
+    /// sweeps, none. So while memory is not pressed they come every
+    /// `VICTORY_SWEEP_EVERY_MS` (15,000 by default; 1,500 as before), and
+    /// every 1.5 s while it is: the PC's memory under the residency
+    /// thresholds ([`crate::residency::pressured`]) or the card's use (less
+    /// the texture pool's free part) at the line textures are made up to
+    /// ([`crate::resource::room_line`]): textures are held back for room
+    /// then, and the sweep is what lets idle ones go (at 97% of the budget
+    /// instead, ~150,000 slots were held back a 5 s line for a minute of the
+    /// cutscene). Looked at twice a second.
+    fn sweep_every_ms(&self) -> u64 {
+        const PRESSED_MS: u64 = 1500;
+        static EVERY: OnceLock<u64> = OnceLock::new();
+        let every = *EVERY.get_or_init(|| {
+            std::env::var("VICTORY_SWEEP_EVERY_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(15_000)
+        });
+        if every <= PRESSED_MS {
+            return every;
+        }
+        static LOOKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static PRESSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        let now = now_ms();
+        if now >= LOOKED.load(Ordering::Relaxed) + 500 {
+            LOOKED.store(now, Ordering::Relaxed);
+            crate::residency::refresh();
+            // The card past the line textures are made up to: textures are
+            // held back for room, and it is the sweep that lets idle ones go.
+            let card = self
+                .video_memory()
+                .is_none_or(|[budget, used, ..]| used.saturating_sub(crate::pool::texture_room()) >= crate::resource::room_line(budget));
+            let pressed = crate::residency::pressured() || card;
+            if PRESSED.swap(pressed, Ordering::Relaxed) != pressed {
+                tracing::info!(pressed, every_ms = if pressed { PRESSED_MS } else { every }, "sweeps behind flights");
+            }
+        }
+        if PRESSED.load(Ordering::Relaxed) { PRESSED_MS } else { every }
+    }
+
     pub(crate) fn video_memory(&self) -> Option<[u64; 4]> {
         let adapter = self.adapter.as_ref()?;
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();

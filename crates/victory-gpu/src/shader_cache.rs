@@ -81,6 +81,9 @@ fn build() -> [u8; 32] {
             "VICTORY_LDS_LOOP_ATOMICS",
             "VICTORY_LDS_BOUNDS",
             "VICTORY_LDS_BOUNDS_EXEMPT",
+            "VICTORY_WAVE_PAIRS",
+            "VICTORY_WAVE_PAIRS_FP32",
+            "VICTORY_WATER_TILE_SLOTS",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');

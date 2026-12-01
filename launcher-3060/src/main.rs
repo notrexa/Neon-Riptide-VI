@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 use hw::Hardware;
 use runner::{Line, Stream, Task};
-use settings::{Console, Display, FrameGen, FrameRate, Layer, Profile, RebarWindows, SavedProfile, Settings, UpscaleMode, Upscaler};
+use settings::{Console, Display, FrameGen, FrameRate, Profile, RebarWindows, SavedProfile, Settings, UpscaleMode, Upscaler};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -389,27 +389,20 @@ impl App {
             // opened, 2026-11-30). MFG Unlocker, under its own name, is loaded
             // by the layer.
             let found = |n: &str| Some(dir.join(n)).filter(|p| p.is_file()).map(|p| p.display().to_string());
-            if self.s.layer.nvidia_based() {
-                // VIctory-NVIDIA loads its one mod from VICTORY_MFG_UNLOCKER_DLL.
-                if let Some(mfg) = found("MFGUnlocker.dll") {
-                    env.push(("VICTORY_MFG_UNLOCKER_DLL".into(), mfg));
-                }
-            } else {
-                // Ours loads both itself, OptiScaler first (also if the game's own
-                // imports did not bring winhttp.dll in yet).
-                let mods: Vec<String> = ["winhttp.dll", "MFGUnlocker.dll"].iter().filter_map(|n| found(n)).collect();
-                if !mods.is_empty() {
-                    env.push(("VICTORY_PRELOAD_DLLS".into(), mods.join(";")));
-                }
+            if found("MFGUnlocker.dll").is_some() && found("winhttp.dll").is_some() {
+                self.push(
+                    Stream::Launcher,
+                    "⚠ MFGUnlocker.dll ile winhttp.dll (DLSS Enabler) birlikte açık: açılışta 0xC0000409 çökmesine yol açar; birinin adını .kapali yap.",
+                );
+            }
+            let mods: Vec<String> = ["winhttp.dll", "MFGUnlocker.dll"].iter().filter_map(|n| found(n)).collect();
+            if !mods.is_empty() {
+                env.push(("VICTORY_PRELOAD_DLLS".into(), mods.join(";")));
             }
             for wrong in ["OptiScaler.dll", "version.dll", "winmm.dll", "dxgi.dll"] {
                 if dir.join(wrong).is_file() {
                     self.push(Stream::Launcher, format!("⚠ {wrong}: bu adla mod oyuna yüklenmez ya da launcher'ı bozar; OptiScaler / DLSS Enabler için adını winhttp.dll yap."));
                 }
-            }
-            // VIctory-NVIDIA's FSR frame generation reads AMD's DLLs from this folder.
-            if self.s.layer.nvidia_based() && dir.join("fsr").is_dir() {
-                env.push(("VICTORY_FIDELITYFX_DIR".into(), dir.join("fsr").display().to_string()));
             }
         }
         if self.s.foxhound {
@@ -885,7 +878,7 @@ impl App {
             let profile = self.s.profile.title();
             ui.label(RichText::new(format!("Profil: {profile}")).size(12.5).color(MUTED));
             ui.label(
-                RichText::new(if self.s.layer == Layer::Both { "Katman: ikisi bir arada" } else if self.s.layer == Layer::Nvidia { "Katman: VIctory-NVIDIA" } else if self.s.foxhound { "Katman: foxhound + bizim yamalar" } else { "Katman: cool_fox" })
+                RichText::new(if self.s.foxhound { "Katman: foxhound + yamalar" } else { "Katman: cool_fox" })
                     .size(12.5)
                     .color(MUTED),
             );
@@ -1039,13 +1032,6 @@ impl App {
                 ui.horizontal(|ui| {
                     changed |= segmented(ui, &mut self.s.console, Console::SeriesX, "Series X");
                     changed |= segmented(ui, &mut self.s.console, Console::SeriesS, "Series S");
-                });
-            });
-            row(ui, "Katman", "Oyunu hangi katman çalıştırsın.", |ui| {
-                ui.horizontal(|ui| {
-                    changed |= segmented(ui, &mut self.s.layer, Layer::Both, "İkisi bir arada");
-                    changed |= segmented(ui, &mut self.s.layer, Layer::Nvidia, "VIctory-NVIDIA");
-                    changed |= segmented(ui, &mut self.s.layer, Layer::Ours, "Bizim");
                 });
             });
             row(ui, "Çözünürlük", "Series S'te özel çözünürlük oyunun kendi büyütücüsüyle çizilir.", |ui| {
@@ -1272,30 +1258,6 @@ impl App {
         let mut changed = false;
         feature_card(ui, "FSR / DLSS: BÜYÜTME VE KARE ÜRETİMİ", "DENEYSEL", SUNSET, |ui| {
             changed |= self.upscale_ui(ui, false);
-        });
-        ui.add_space(12.0);
-        feature_card(ui, "OYUNU ÇALIŞTIRAN KATMAN", "SEÇ", CYAN, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                changed |= segmented(ui, &mut self.s.layer, Layer::Ours, "Bizim (foxhound)");
-                changed |= segmented(ui, &mut self.s.layer, Layer::Nvidia, "VIctory-NVIDIA");
-                changed |= segmented(ui, &mut self.s.layer, Layer::Both, "İkisi bir arada");
-            });
-            ui.add_space(4.0);
-            match self.s.layer {
-                Layer::Ours => note(ui, MUTED, "victory.exe: foxhound + bizim yamalar. FSR kare üretimi ve launcher'ın F1 menüsü bizde."),
-                Layer::Both => {
-                    note(ui, MUTED, "victory-birlesik.exe: VIctory-NVIDIA'nın son kodu + bizim eklediklerimiz (launcher'ın F1 menüsü, yoğun şehir için adım sınırı, bellek düzeltmeleri). Hem onun oyun içi F1 menüsü hem bizim menümüz çalışır.");
-                    if !self.s.emulator(&self.launcher_dir).ends_with("victory-birlesik.exe") {
-                        note(ui, ERR, "victory-birlesik.exe bulunamadı: bizim katman çalışır.");
-                    }
-                }
-                Layer::Nvidia => {
-                    note(ui, MUTED, "victory-nvidia.exe: trustno1-coder/VIctory-NVIDIA'nın son kodu (yüzlerce hız ve görüntü düzeltmesi). F1 menüsü oyunun içinde açılır (launcher'ınki değil); oyunun donma korumasını kendisi kapatır. Ayarların çoğu aynen gider, FSR kare üretimi onun adlarıyla verilir.");
-                    if !self.s.emulator(&self.launcher_dir).ends_with("victory-nvidia.exe") {
-                        note(ui, ERR, "victory-nvidia.exe bulunamadı: bizim katman çalışır.");
-                    }
-                }
-            }
         });
         ui.add_space(12.0);
         feature_card(ui, "FOXHOUND KATMANI", "AÇIK", GOOD, |ui| {
@@ -1676,6 +1638,73 @@ impl App {
                 "Su ışığı",
                 "Suyun derinlik ışığı. Bu kartta açık suda siyah bloklar bırakıyor ve karede ~15 ms yiyor; kapalıyken su daha koyu ve mavi (VICTORY_LEAVE_OUT).",
                 &mut self.s.water_light,
+            );
+        });
+        section(ui, "Görüş mesafesi ve motor kalitesi (Hydra LOD)", |ui| {
+            note(
+                ui,
+                CYAN,
+                "Oyunun kendi ayarlarına bayt kontrollü yama (sürüm 1.0.2.1): çizim çağrılarını %34–42 azaltarak 6 çekirdekli işlemciyi rahatlatır. 0 = oyunun varsayılanı.",
+            );
+            let mut lod_on = self.s.lod_scale >= 0.05;
+            if toggle_row(
+                ui,
+                "Görüş mesafesi (LOD ölçeği)",
+                "Oyun varsayılanı 0.50 (525 m); 0.35 (382 m) önerilen, 0.25 en hızlı (VICTORY_LOD_SCALE).",
+                &mut lod_on,
+            ) {
+                self.s.lod_scale = if lod_on { 0.35 } else { 0.0 };
+                changed = true;
+            }
+            if lod_on {
+                changed |= slider_row(ui, "LOD ölçeği", "VICTORY_LOD_SCALE (0.20 – 0.50)", &mut self.s.lod_scale, 0.20..=0.50);
+            }
+            let mut cull_on = self.s.small_cull >= 0.25;
+            if toggle_row(
+                ui,
+                "Uzak küçük nesneleri ele",
+                "Uzaktaki küçük detayları çizmez. 2.0 dengeli (önerilen), 3.0 performans (VICTORY_SMALL_CULL).",
+                &mut cull_on,
+            ) {
+                self.s.small_cull = if cull_on { 2.0 } else { 0.0 };
+                changed = true;
+            }
+            if cull_on {
+                changed |= slider_row(ui, "Küçük nesne eleme", "VICTORY_SMALL_CULL (1.0 – 4.5)", &mut self.s.small_cull, 1.0..=4.5);
+            }
+            changed |= slider_row(
+                ui,
+                "Araç LOD kaydırma",
+                "0.0 = oyunun kendi; +0.5 önerilen, +1.0 performans (VICTORY_VEHICLE_LOD_BIAS).",
+                &mut self.s.vehicle_lod_bias,
+                0.0..=2.0,
+            );
+            row(
+                ui,
+                "Gölge haritası boyutu",
+                "Gölge atlası çözünürlüğü. 1280 px önerilen, 1024 px daha hızlı (VICTORY_LOW_SHADOWS).",
+                |ui| {
+                    let cur = if self.s.low_shadows.is_empty() { "Oyunun kendi" } else { self.s.low_shadows.as_str() };
+                    egui::ComboBox::from_id_salt("low_shadows")
+                        .selected_text(cur)
+                        .show_ui(ui, |ui| {
+                            for (v, l) in [
+                                ("", "Oyunun kendi"),
+                                ("1536", "1536 px (orta)"),
+                                ("1280", "1280 px (önerilen)"),
+                                ("1024", "1024 px (düşük)"),
+                                ("768", "768 px (çok düşük)"),
+                            ] {
+                                changed |= ui.selectable_value(&mut self.s.low_shadows, v.to_string(), l).changed();
+                            }
+                        });
+                },
+            );
+            changed |= toggle_row(
+                ui,
+                "Düşük hacimsel sis / yansıma haritası",
+                "256 px yerine 128 px / 7 mip kullanır (VICTORY_LOW_VOLUMETRIC=1).",
+                &mut self.s.low_volumetric,
             );
         });
 

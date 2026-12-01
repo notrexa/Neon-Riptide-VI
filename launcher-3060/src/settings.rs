@@ -118,31 +118,23 @@ pub enum RebarWindows {
     Off,
 }
 
-/// Which layer runs the game.
+/// Which layer runs the game. `Nvidia` and `Both` are kept only so older
+/// settings/profile files still deserialize; the launcher always runs `Ours`
+/// (`victory.exe`, foxhound + our fixes + Leila patches).
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum Layer {
-    /// victory.exe: foxhound with our fixes (FSR frame generation, the F1 menu here).
+    /// victory.exe: foxhound with our fixes and Leila patches.
     Ours,
-    /// victory-nvidia.exe: trustno1-coder/VIctory-NVIDIA (its own F1 menu in the game,
-    /// the title's watchdog quieted, FSR 3 frame generation of its own).
+    #[serde(alias = "Nvidia")]
     Nvidia,
-    /// victory-birlesik.exe: VIctory-NVIDIA with our additions on top (the F1 menu
-    /// here, the step limit, our memory fixes).
+    #[serde(alias = "Both")]
     Both,
 }
 
 impl Layer {
-    /// VIctory-NVIDIA's code underneath (its switch names).
-    pub fn nvidia_based(self) -> bool {
-        matches!(self, Layer::Nvidia | Layer::Both)
-    }
-
     pub fn exe(self) -> Option<&'static str> {
-        match self {
-            Layer::Ours => None,
-            Layer::Nvidia => Some("victory-nvidia.exe"),
-            Layer::Both => Some("victory-birlesik.exe"),
-        }
+        let _ = self;
+        None
     }
 }
 
@@ -340,6 +332,13 @@ pub struct Settings {
     /// The keyboard plays as a pad (foxhound's controls file; off: only a real
     /// pad plays, the mouse too is off).
     pub keyboard: bool,
+    /// RAGE 9 engine quality & LOD overrides (ported from VIctory-Hydra, GPL-3.0).
+    /// 0.0 / empty / false = untouched (stock).
+    pub lod_scale: f32,
+    pub small_cull: f32,
+    pub vehicle_lod_bias: f32,
+    pub low_shadows: String,
+    pub low_volumetric: bool,
 }
 
 impl Default for Settings {
@@ -406,8 +405,15 @@ impl Default for Settings {
             coalesce_kb: 0,
             invert_y: false,
             keyboard: true,
+            lod_scale: 0.0,
+            small_cull: 0.0,
+            vehicle_lod_bias: 0.0,
+            low_shadows: String::new(),
+            low_volumetric: false,
         };
         s.apply_profile(Profile::ThisPc, 6);
+        // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
+        s.layer = Layer::Ours;
         s
     }
 }
@@ -853,30 +859,22 @@ impl Settings {
                 set("VICTORY_FAULT_UNLOCKED", "1");
                 set("VICTORY_WINDOWS_BAR_MB", "512");
                 set("VICTORY_WC_NO_BACK_MIN_KB", "128");
-                // "Test D" of the perf pack (try/perf-pack, f8eddf5): title threads held
-                // at normal (audio kept), the submit thread raised, quiet waits, same
-                // tables skipped, narrow barriers, quiet heap look, room for targets.
                 set("VICTORY_WC_NO_BACK", "1");
-                set("VICTORY_TITLE_PRIORITY_MAX", "1");
-                set("VICTORY_KEEP_AUDIO_PRIORITY", "1");
-                set("VICTORY_SUBMIT_PRIORITY", "2");
-                set("VICTORY_HEAP_LOOK_QUIET", "1");
-                set("VICTORY_QUIET_WAITS", "1");
-                set("VICTORY_TABLE_SAME", "1");
-                set("VICTORY_NARROW_BARRIERS", "1");
                 set("VICTORY_CARD_ROOM_FOR_TARGETS_MB", "1536");
-                set("VICTORY_TEXTURE_CATCHUP", "1");
                 set("VICTORY_CARD_CPU_HEAP", "1");
-                // Thread counts: 4 THIN threads was the best on six cores; the 3500X
-                // has no second thread per core, so the helpers are kept smaller
-                // than the 12-thread Ryzen 5 5500's (3/4/3/2).
+                // Leila 0010: small placed copies and fills go on without waiting for every flight.
+                set("VICTORY_PLACED_TITLE", "1");
+                set("VICTORY_FILL_TITLE", "1");
+                // Memory-class copy-back filter (skips noncoherent/gpu-ro shader write copy-back).
+                set("VICTORY_UNIFIED_BACK", "wc,coherent,cpu-only,unknown");
+                // Thread counts tuned for 6 cores without SMT (3500X).
+                // Note: VICTORY_TEXTURE_CATCHUP stays off on 16 GB RAM to avoid
+                // large staging spikes / OOM.
                 set("VICTORY_THIN_THREADS", "4");
                 set("VICTORY_UNDER_THREADS", "2");
                 set("VICTORY_WIDE_THREADS", "3");
                 set("VICTORY_VIEW_THREADS", "2");
                 set("VICTORY_LAND_THREADS", "2");
-                // Kept off, as measured harmful there: RT_SKIP_*, BVH_NO_HIT, WC_BAR,
-                // SHARED/PARK_TABLES, GUARD_HOT/REST, THIN_THREADS=5.
             }
             if self.reflection_estimate {
                 set("VICTORY_AMBIENT_SPECULAR", "1");
@@ -905,18 +903,20 @@ impl Settings {
             if self.coalesce_kb > 0 {
                 set("VICTORY_UM_COALESCE_KB", &self.coalesce_kb.to_string());
             }
-        }
-        if self.layer.nvidia_based() {
-            // VIctory-NVIDIA's names: FSR frame generation is VICTORY_FSR_FRAMEGEN=1 (its
-            // DLLs from VICTORY_FIDELITYFX_DIR, set by the launcher); VICTORY_FRAMEGEN=1 is
-            // DLSS frame generation there too. No F1 relay: its menu is in the game.
-            if e.iter().any(|(k, v)| k == "VICTORY_FRAMEGEN" && v == "fsr") {
-                e.retain(|(k, _)| k != "VICTORY_FRAMEGEN");
-                e.push(("VICTORY_FSR_FRAMEGEN".into(), "1".into()));
+            if (0.05..=1.0).contains(&self.lod_scale) {
+                set("VICTORY_LOD_SCALE", &format!("{:.2}", self.lod_scale));
             }
-            // (Its own F1 menu; the combined build tells our launcher of F1 too.)
-            if self.layer == Layer::Nvidia {
-                e.retain(|(k, _)| k != "VICTORY_LAUNCHER_KEYS");
+            if (0.25..=16.0).contains(&self.small_cull) {
+                set("VICTORY_SMALL_CULL", &format!("{:.1}", self.small_cull));
+            }
+            if self.vehicle_lod_bias != 0.0 && (-2.0..=4.0).contains(&self.vehicle_lod_bias) {
+                set("VICTORY_VEHICLE_LOD_BIAS", &format!("{:.2}", self.vehicle_lod_bias));
+            }
+            if !self.low_shadows.trim().is_empty() && self.low_shadows.trim() != "0" {
+                set("VICTORY_LOW_SHADOWS", self.low_shadows.trim());
+            }
+            if self.low_volumetric {
+                set("VICTORY_LOW_VOLUMETRIC", "1");
             }
         }
         for item in self.extra_env.split([';', '\n']) {
@@ -943,6 +943,8 @@ impl Settings {
                 s.framegen = FrameGen::Fsr;
             }
         }
+        // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
+        s.layer = Layer::Ours;
         s
     }
 
@@ -986,6 +988,30 @@ impl Settings {
             for name in PAD_FUNCTIONS {
                 text.push_str(&format!("{name} 0 0\n"));
             }
+        } else {
+            // GTA 5/6 PC-style layout (F3 in-game toggles Driving WASD: W=gas, S=brake, Space=handbrake).
+            text.push_str(
+                "menu 1b 0\n\
+                 view 56 0\n\
+                 a 20 0d\n\
+                 b 11 08\n\
+                 x 52 0\n\
+                 y 46 0\n\
+                 up 26 0\n\
+                 down 28 0\n\
+                 left 25 0\n\
+                 right 45 27\n\
+                 lb 09 0\n\
+                 rb 51 0\n\
+                 ls 10 0\n\
+                 rs 43 04\n\
+                 lt 02 0\n\
+                 rt 01 0\n\
+                 move_up 57 0\n\
+                 move_down 53 0\n\
+                 move_left 41 0\n\
+                 move_right 44 0\n",
+            );
         }
         if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
             std::fs::write(&path, text)?;
@@ -1229,16 +1255,15 @@ mod layer_tests {
     use super::*;
 
     #[test]
-    fn victory_nvidia_gets_its_own_frame_generation_names() {
+    fn foxhound_layer_keeps_its_framegen_and_perf_pack_avoids_catchup() {
         let mut s = Settings::default();
         s.foxhound = true;
-        s.layer = Layer::Nvidia;
+        s.perf_pack = true;
         s.framegen = FrameGen::Fsr;
         let e = s.env();
-        let has = |k: &str| e.iter().any(|(n, _)| n == k);
-        assert!(e.iter().any(|(k, v)| k == "VICTORY_FSR_FRAMEGEN" && v == "1"));
-        assert!(!has("VICTORY_FRAMEGEN"));
-        assert!(!has("VICTORY_LAUNCHER_KEYS"));
+        assert!(e.iter().any(|(k, v)| k == "VICTORY_FRAMEGEN" && v == "fsr"));
+        assert!(e.iter().any(|(k, v)| k == "VICTORY_LAUNCHER_KEYS" && v == "1"));
+        assert!(!e.iter().any(|(k, v)| k == "VICTORY_TEXTURE_CATCHUP" && v == "1"));
     }
 }
 
@@ -1269,6 +1294,8 @@ impl SavedProfile {
         s.cache_dir = current.cache_dir.clone();
         s.profile = Profile::Custom;
         s.active_saved = self.name.clone();
+        // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
+        s.layer = Layer::Ours;
         s
     }
 }

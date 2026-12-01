@@ -8,7 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::sync::{Arc, Mutex};
 
 pub const REPO: &str = "notrexa/Neon-Riptide-VI";
-pub const BRANCH: &str = "v2";
+pub const BRANCH: &str = "v4";
 
 pub fn repo_url() -> String {
     format!("https://github.com/{REPO}")
