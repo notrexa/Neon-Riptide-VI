@@ -175,6 +175,7 @@ pub struct Strings {
     pub task_shaders: &'static str,
     pub task_warm: &'static str,
 
+    #[allow(dead_code)]
     pub menu_title: &'static str,
     pub mode_label: &'static str,
     pub simple_mode: &'static str,
@@ -182,6 +183,7 @@ pub struct Strings {
     pub language_label: &'static str,
     pub lang_auto: &'static str,
     pub game_menu_btn: &'static str,
+    #[allow(dead_code)]
     pub profile_prefix: &'static str,
     pub layer_prefix: &'static str,
 
@@ -335,6 +337,10 @@ pub struct Strings {
     pub prob_no_victory: &'static str,
     pub prob_no_game_dir: &'static str,
     pub prob_no_game_exe: &'static str,
+
+    pub show_hud_t: &'static str,
+    pub show_hud_h: &'static str,
+    pub f4_hud_hint: &'static str,
 }
 
 pub fn strings(lang: Language) -> &'static Strings {
@@ -522,6 +528,9 @@ const TR: Strings = Strings {
     prob_no_victory: "VIctory bulunamadı",
     prob_no_game_dir: "Oyun klasörü seçilmedi.",
     prob_no_game_exe: "Seçilen klasörde game_scarlett_master.exe yok.",
+    show_hud_t: "FPS ve performans göstergesi (F4)",
+    show_hud_h: "Sol üstte canlı FPS, kare süresi, RAM ve VRAM gösterir. Oyun içinde F4 ile açıp kapatabilirsin.",
+    f4_hud_hint: "F4: Canlı FPS ve performans göstergesini aç/kapat.",
 };
 
 const EN: Strings = Strings {
@@ -693,6 +702,9 @@ const EN: Strings = Strings {
     prob_no_victory: "VIctory not found",
     prob_no_game_dir: "Game folder not selected.",
     prob_no_game_exe: "game_scarlett_master.exe not found in selected folder.",
+    show_hud_t: "FPS & performance HUD (F4)",
+    show_hud_h: "Shows live FPS, frame time, RAM & VRAM in top-left. Press F4 in-game to toggle.",
+    f4_hud_hint: "F4: Toggle live FPS & performance HUD.",
 };
 
 const ES: Strings = Strings {
@@ -854,6 +866,9 @@ const ES: Strings = Strings {
     prob_no_victory: "No se encontró VIctory",
     prob_no_game_dir: "No se eligió carpeta del juego.",
     prob_no_game_exe: "Falta game_scarlett_master.exe en la carpeta elegida.",
+    show_hud_t: "HUD de FPS y rendimiento (F4)",
+    show_hud_h: "Muestra FPS, tiempo de cuadro, RAM y VRAM arriba a la izquierda. Pulsa F4 para alternar.",
+    f4_hud_hint: "F4: Activar/ocultar HUD de FPS en vivo.",
 };
 
 const PT: Strings = Strings {
@@ -1015,6 +1030,9 @@ const PT: Strings = Strings {
     prob_no_victory: "VIctory não encontrado",
     prob_no_game_dir: "Pasta do jogo não selecionada.",
     prob_no_game_exe: "game_scarlett_master.exe não encontrado.",
+    show_hud_t: "HUD de FPS e desempenho (F4)",
+    show_hud_h: "Exibe FPS, tempo de quadro, RAM e VRAM no canto superior esquerdo. F4 alterna no jogo.",
+    f4_hud_hint: "F4: Alternar HUD de FPS ao vivo.",
 };
 
 const DE: Strings = Strings {
@@ -1176,6 +1194,9 @@ const DE: Strings = Strings {
     prob_no_victory: "VIctory nicht gefunden",
     prob_no_game_dir: "Kein Spielordner gewählt.",
     prob_no_game_exe: "game_scarlett_master.exe fehlt im gewählten Ordner.",
+    show_hud_t: "FPS- & Leistungs-HUD (F4)",
+    show_hud_h: "Zeigt Live-FPS, Frame-Zeit, RAM & VRAM oben links. Im Spiel mit F4 umschalten.",
+    f4_hud_hint: "F4: Live FPS- & Leistungs-HUD umschalten.",
 };
 
 const FR: Strings = Strings {
@@ -1337,6 +1358,9 @@ const FR: Strings = Strings {
     prob_no_victory: "VIctory introuvable",
     prob_no_game_dir: "Dossier du jeu non sélectionné.",
     prob_no_game_exe: "game_scarlett_master.exe absent du dossier.",
+    show_hud_t: "HUD FPS & performances (F4)",
+    show_hud_h: "Affiche FPS, temps d'image, RAM et VRAM en haut à gauche. F4 pour basculer en jeu.",
+    f4_hud_hint: "F4 : Afficher/masquer le HUD FPS en direct.",
 };
 
 const IT: Strings = Strings {
@@ -1498,6 +1522,9 @@ const IT: Strings = Strings {
     prob_no_victory: "VIctory non trovato",
     prob_no_game_dir: "Cartella di gioco non selezionata.",
     prob_no_game_exe: "game_scarlett_master.exe assente nella cartella.",
+    show_hud_t: "HUD FPS e prestazioni (F4)",
+    show_hud_h: "Mostra FPS, frame time, RAM e VRAM in alto a sinistra. Premi F4 in gioco.",
+    f4_hud_hint: "F4: Mostra/nascondi HUD FPS dal vivo.",
 };
 
 const PL: Strings = Strings {
@@ -1659,6 +1686,9 @@ const PL: Strings = Strings {
     prob_no_victory: "Nie znaleziono VIctory",
     prob_no_game_dir: "Nie wybrano folderu gry.",
     prob_no_game_exe: "Brak game_scarlett_master.exe w wybranym folderze.",
+    show_hud_t: "Wskaźnik FPS i wydajności (F4)",
+    show_hud_h: "Pokazuje FPS, czas klatki, RAM i VRAM w lewym górnym rogu. F4 przełącza w grze.",
+    f4_hud_hint: "F4: Przełącz wskaźnik FPS na żywo.",
 };
 
 const RU: Strings = Strings {
@@ -1820,6 +1850,9 @@ const RU: Strings = Strings {
     prob_no_victory: "VIctory не найден",
     prob_no_game_dir: "Не выбрана папка с игрой.",
     prob_no_game_exe: "В выбранной папке нет game_scarlett_master.exe.",
+    show_hud_t: "Счётчик FPS и метрик (F4)",
+    show_hud_h: "Показывает FPS, время кадра, ОЗУ и VRAM в левом верхнем углу. F4 в игре переключает.",
+    f4_hud_hint: "F4: Вкл/выкл счётчик FPS и метрик.",
 };
 
 const ZH: Strings = Strings {
@@ -1981,6 +2014,9 @@ const ZH: Strings = Strings {
     prob_no_victory: "未找到 VIctory",
     prob_no_game_dir: "未选择游戏目录。",
     prob_no_game_exe: "所选目录中未找到 game_scarlett_master.exe。",
+    show_hud_t: "FPS 与性能监控 (F4)",
+    show_hud_h: "在左上角显示实时 FPS、帧时间、内存与显存。游戏中按 F4 切换。",
+    f4_hud_hint: "F4：开关实时 FPS 与性能监控。",
 };
 
 const JA: Strings = Strings {
@@ -2142,6 +2178,9 @@ const JA: Strings = Strings {
     prob_no_victory: "VIctory が見つかりません",
     prob_no_game_dir: "ゲームフォルダが未選択です。",
     prob_no_game_exe: "選択したフォルダに game_scarlett_master.exe がありません。",
+    show_hud_t: "FPS・パフォーマンスHUD (F4)",
+    show_hud_h: "左上にリアルタイムFPS、フレーム時間、RAM・VRAMを表示。ゲーム中 F4 で切替。",
+    f4_hud_hint: "F4：リアルタイム FPS HUD を切替。",
 };
 
 #[cfg(test)]

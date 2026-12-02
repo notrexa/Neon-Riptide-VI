@@ -20,30 +20,49 @@ use std::process::Child;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-// ---- design tokens: "Vice gecesi" (80'ler Miami: gece moru, neon pembe,
-// okyanus camgöbeği, gün batımı turuncusu) -------------------------------
-const BG: Color32 = Color32::from_rgb(0x0B, 0x07, 0x20);
-const PANEL: Color32 = Color32::from_rgb(0x12, 0x0B, 0x2C);
-const CARD: Color32 = Color32::from_rgb(0x1B, 0x12, 0x3E);
-const CARD_HI: Color32 = Color32::from_rgb(0x26, 0x19, 0x52);
-const BORDER: Color32 = Color32::from_rgb(0x3A, 0x2A, 0x6B);
-const TEXT: Color32 = Color32::from_rgb(0xF6, 0xEE, 0xFF);
-const MUTED: Color32 = Color32::from_rgb(0xB3, 0xA6, 0xD6);
-/// Neon pink: the main action and what is on.
-const ACCENT: Color32 = Color32::from_rgb(0xFF, 0x3E, 0xA5);
-const ACCENT_DIM: Color32 = Color32::from_rgb(0x4A, 0x16, 0x40);
-const ON_ACCENT: Color32 = Color32::from_rgb(0x1A, 0x06, 0x12);
-/// Ocean cyan: information, live settings.
-const CYAN: Color32 = Color32::from_rgb(0x36, 0xE4, 0xF5);
-/// Sunset orange: the other end of the gradients.
-const SUNSET: Color32 = Color32::from_rgb(0xFF, 0x9A, 0x3C);
-const GOOD: Color32 = Color32::from_rgb(0x47, 0xF0, 0xA8);
-const WARN: Color32 = Color32::from_rgb(0xFF, 0xB5, 0x47);
-const ERR: Color32 = Color32::from_rgb(0xFF, 0x54, 0x70);
-/// Headings in Bahnschrift (Windows' own DIN-like face), if present.
+// ---- design tokens: GTA VI's dusk (VILauncher's layout): a deep violet
+// night, and the VI logo's sunset (gold → orange → pink → violet) for what
+// matters ----------------------------------------------------------------
+const BG: Color32 = Color32::from_rgb(0x0F, 0x0A, 0x1A);
+/// The sidebar.
+const PANEL: Color32 = Color32::from_rgb(0x08, 0x05, 0x0F);
+/// The home page's ground (the wordmark is see-through, the art fades into it).
+const HERO_BG: Color32 = BG;
+const CARD: Color32 = Color32::from_rgb(0x19, 0x11, 0x27);
+const CARD_HI: Color32 = Color32::from_rgb(0x24, 0x18, 0x36);
+const BORDER: Color32 = Color32::from_rgb(0x31, 0x23, 0x47);
+const TEXT: Color32 = Color32::from_rgb(0xFF, 0xF5, 0xF0);
+const MUTED: Color32 = Color32::from_rgb(0xB0, 0xA2, 0xC2);
+/// Group labels and the quietest text.
+const FAINT: Color32 = Color32::from_rgb(0x6E, 0x61, 0x86);
+/// GTA VI pink: what is on, the middle of the main action's sunset.
+const ACCENT: Color32 = Color32::from_rgb(0xF2, 0x3F, 0x8C);
+const ACCENT_DIM: Color32 = Color32::from_rgb(0x43, 0x15, 0x3A);
+const ON_ACCENT: Color32 = Color32::WHITE;
+/// Accent text on dark (information, live settings): sunset peach.
+const CYAN: Color32 = Color32::from_rgb(0xFF, 0xA9, 0x7E);
+/// Sunset orange: the gradients' warm end; settings that wait for a restart.
+const SUNSET: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x3D);
+/// The VI logo's top (gold) and bottom (violet).
+const GOLD: Color32 = Color32::from_rgb(0xFF, 0xC2, 0x5C);
+const VIOLET: Color32 = Color32::from_rgb(0x9A, 0x4D, 0xE0);
+const GOOD: Color32 = Color32::from_rgb(0x4A, 0xDE, 0x80);
+const WARN: Color32 = Color32::from_rgb(0xFF, 0xB8, 0x4D);
+const ERR: Color32 = Color32::from_rgb(0xFF, 0x55, 0x6B);
+/// Headings in Segoe UI Semibold, large titles and the nav in Segoe UI Bold,
+/// the wordmark's script word in Segoe Script (each falls back to the text face).
 const HEAD: &str = "head";
+const DISPLAY: &str = "display";
+const SCRIPT: &str = "script";
+/// The page's top row (the page links at its right).
+const TOP_BAR: f32 = 80.0;
+/// The sidebar's width.
+const SIDEBAR: f32 = 264.0;
 
 const LOG_MAX: usize = 5000;
+
+/// The launcher window's title: also how Windows calls find it (F1 menu).
+const APP_TITLE: &str = "Neon Riptide VI";
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -59,6 +78,18 @@ enum Tab {
 impl Tab {
     const ALL: [Tab; 7] = [Tab::Home, Tab::Profiles, Tab::Graphics, Tab::Performance, Tab::Controls, Tab::New, Tab::Log];
     const SIMPLE: [Tab; 3] = [Tab::Home, Tab::Graphics, Tab::Controls];
+    /// The sections of the settings page (sidebar), advanced and simple.
+    const SETTINGS: [Tab; 5] = [Tab::Profiles, Tab::Graphics, Tab::Performance, Tab::Controls, Tab::New];
+    const SETTINGS_SIMPLE: [Tab; 2] = [Tab::Graphics, Tab::Controls];
+
+    /// The top row's page this tab is on.
+    fn page(self) -> Page {
+        match self {
+            Tab::Home => Page::Home,
+            Tab::Log => Page::Log,
+            _ => Page::Settings,
+        }
+    }
 
     fn label(self, t: &Strings) -> &'static str {
         match self {
@@ -82,6 +113,31 @@ impl Tab {
             Tab::New => t.tab_new_blurb,
             Tab::Log => t.tab_log_blurb,
         }
+    }
+}
+
+/// The pages of the top row; the settings page's sections are in the sidebar.
+#[derive(PartialEq, Clone, Copy)]
+enum Page {
+    Home,
+    Settings,
+    Log,
+}
+
+/// "Settings" in the interface's language (the top row's link).
+fn settings_word(lang: Language) -> &'static str {
+    match lang.resolve() {
+        Language::Tr => "Ayarlar",
+        Language::Es => "Ajustes",
+        Language::Pt => "Configurações",
+        Language::De => "Einstellungen",
+        Language::Fr => "Paramètres",
+        Language::It => "Impostazioni",
+        Language::Pl => "Ustawienia",
+        Language::Ru => "Настройки",
+        Language::Zh => "设置",
+        Language::Ja => "設定",
+        _ => "Settings",
     }
 }
 
@@ -156,6 +212,12 @@ struct App {
     profile_name: String,
     confirm_delete: Option<usize>,
     cjk_fonts_loaded: bool,
+    /// The settings section the top row's "Settings" opens.
+    last_settings: Tab,
+    /// The see-through wordmark (home page).
+    logo: Option<egui::TextureHandle>,
+    /// The home page's art (a beach at dusk).
+    backdrop: Option<egui::TextureHandle>,
 }
 
 fn main() -> eframe::Result {
@@ -165,13 +227,13 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: viewport
-            .with_title("Neon Riptide VI")
+            .with_title(APP_TITLE)
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([980.0, 640.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "Neon Riptide VI",
+        APP_TITLE,
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
@@ -265,6 +327,9 @@ impl App {
             confirm_delete: None,
             status: t.ready.into(),
             cjk_fonts_loaded: cjk,
+            last_settings: Tab::Graphics,
+            logo: None,
+            backdrop: None,
         }
     }
 
@@ -479,6 +544,29 @@ impl App {
         for (k, v) in &env {
             self.push(Stream::Launcher, format!("  {k}={v}"));
         }
+        if task == Task::Play && self.s.close_on_launch {
+            if let Some(f) = self.logfile.as_mut() {
+                use std::io::Write;
+                let _ = f.flush();
+            }
+            let file = self.logfile.take();
+            match runner::spawn_detached(&emu, &args, &env, file) {
+                Ok(child) => {
+                    set_priority(&child, &self.s);
+                    let _ = self.s.save(&self.settings_path);
+                    self.saved = self.s.clone();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Err(e) => {
+                    self.push(Stream::Launcher, format!("✖ {}: {e}", t.start_failed));
+                    self.status = t.start_failed.into();
+                    if !self.s.simple_mode {
+                        self.tab = Tab::Log;
+                    }
+                }
+            }
+            return;
+        }
         let c = ctx.clone();
         // At most ten repaints a second however fast lines come.
         match runner::spawn(&emu, &args, &env, self.tx.clone(), move || {
@@ -606,31 +694,16 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
 
-        // The banner is 3:1; the strip shows its middle band, taller on wider windows.
-        let top_h = (ui.available_width() * 0.18).clamp(150.0, 220.0);
-        egui::Panel::top("top")
-            .exact_size(top_h)
-            .frame(egui::Frame::new().fill(BG))
-            .show(ui, |ui| self.header(ui));
-
-        egui::Panel::bottom("actions")
-            .frame(
-                egui::Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(Margin::symmetric(22, 14))
-                    .stroke(Stroke::new(1.0, BORDER)),
-            )
-            .show(ui, |ui| self.actions(ui, &ctx));
-
+        self.ensure_banner(&ctx);
         egui::Panel::left("nav")
             .resizable(false)
-            .exact_size(236.0)
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(Margin::symmetric(14, 18)))
+            .exact_size(SIDEBAR)
+            .frame(egui::Frame::new().fill(PANEL))
             .show(ui, |ui| self.nav(ui));
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(22, 18)))
-            .show(ui, |ui| self.center(ui));
+            .frame(egui::Frame::new().fill(BG))
+            .show(ui, |ui| self.center(ui, &ctx));
 
         if self.menu_open {
             // A minimized launcher hides the windows it owns (the menu) on
@@ -680,6 +753,7 @@ fn without_live(s: &Settings, like: &Settings) -> Settings {
     a.profile = like.profile;
     a.simple_mode = like.simple_mode;
     a.language = like.language;
+    a.close_on_launch = like.close_on_launch;
     a
 }
 
@@ -840,185 +914,433 @@ impl App {
         changed
     }
 
-    /// A Vice City night over the top: a sunset sky, a striped sun sinking
-    /// into the sea, a neon grid on the water, the name in neon.
-    fn header(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.max_rect();
-        let p = ui.painter_at(rect);
-        // The Neon Riptide VI banner (3:1), across the strip's width: its
-        // middle band, where the logo and the sun are.
-        if self.banner.is_none()
-            && let Ok(img) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/banner-neon-riptide.png"))
-        {
-            let image = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
-            self.banner = Some(ui.ctx().load_texture("banner", image, egui::TextureOptions::LINEAR));
-        }
-        if let Some(tex) = &self.banner {
-            p.rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
-            let shown_h = rect.width() / 3.0;
-            let part = (rect.height() / shown_h).min(1.0);
-            let (v0, v1) = (0.515 - part / 2.0, 0.515 + part / 2.0);
-            let (v0, v1) = if v0 < 0.0 { (0.0, part) } else if v1 > 1.0 { (1.0 - part, 1.0) } else { (v0, v1) };
-            p.image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, v0), egui::pos2(1.0, v1)), Color32::WHITE);
-            // A thin neon line under it.
-            let line = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 2.0), rect.right_bottom());
-            hgradient(&p, line, ACCENT, CYAN);
-            self.status_chip(&p, rect);
+    /// The banner (3:1, its sunset is the home page's art) and the see-through
+    /// wordmark as textures, once.
+    fn ensure_banner(&mut self, ctx: &egui::Context) {
+        if self.banner.is_some() {
             return;
         }
-        sunset(&p, rect);
-
-        // The name, in neon.
-        let at = egui::pos2(rect.left() + 26.0, rect.top() + 20.0);
-        neon_text(&p, at, "Neon Riptide", 46.0, ACCENT);
-        let w = p
-            .layout_no_wrap("Neon Riptide".into(), head(46.0), TEXT)
-            .size()
-            .x;
-        p.text(
-            egui::pos2(at.x + w + 14.0, at.y + 10.0),
-            egui::Align2::LEFT_TOP,
-            "VI · LAUNCHER",
-            head(20.0),
-            CYAN,
-        );
-        let t = i18n::strings(self.s.language);
-        p.text(
-            egui::pos2(at.x + w + 14.0, at.y + 36.0),
-            egui::Align2::LEFT_TOP,
-            t.subtitle,
-            FontId::proportional(13.5),
-            Color32::from_rgb(0xF0, 0xDD, 0xFF),
-        );
-        self.status_chip(&p, rect);
+        let load = |name: &str, bytes: &[u8]| {
+            let img = eframe::icon_data::from_png_bytes(bytes).ok()?;
+            let image = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
+            Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
+        };
+        self.banner = load("banner", include_bytes!("../assets/banner-neon-riptide.png"));
+        self.logo = load("logo", include_bytes!("../assets/logo-neon-riptide.png"));
+        self.backdrop = load("backdrop", include_bytes!("../assets/bg-gta6.png"));
     }
 
-    /// The run's state, as a chip at the top right of the strip.
-    fn status_chip(&self, p: &egui::Painter, rect: egui::Rect) {
+    /// The run's state: its colour and words.
+    fn status_line(&self) -> (Color32, String) {
         let t = i18n::strings(self.s.language);
-        let (col, text) = if let Some(r) = &self.running {
+        if let Some(r) = &self.running {
             (GOOD, format!("{} {}", task_label(r.task, t), t.running_suffix))
         } else if self.status.starts_with('✖') || self.status == t.start_failed {
             (ERR, self.status.clone())
+        } else if let Some(first) = self.problems().first() {
+            (WARN, first.clone())
         } else {
-            (MUTED, self.status.clone())
-        };
-        let galley = p.layout_no_wrap(text, FontId::proportional(13.0), TEXT);
-        let chip = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - galley.size().x - 52.0, rect.top() + 14.0),
-            Vec2::new(galley.size().x + 38.0, 28.0),
-        );
-        p.rect_filled(chip, CornerRadius::same(14), Color32::from_rgba_unmultiplied(0x0B, 0x07, 0x20, 200));
-        p.rect_stroke(chip, CornerRadius::same(14), Stroke::new(1.0, col), egui::StrokeKind::Inside);
-        p.circle_filled(egui::pos2(chip.left() + 15.0, chip.center().y), 4.5, col);
-        p.galley(egui::pos2(chip.left() + 26.0, chip.center().y - galley.size().y / 2.0), galley, TEXT);
+            (GOOD, self.status.clone())
+        }
     }
 
+    /// A dot in the state's colour and its words.
+    fn status_dot(&self, ui: &mut egui::Ui) {
+        let (col, text) = self.status_line();
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 16.0), egui::Sense::hover());
+            ui.painter().circle_filled(r.center(), 3.5, col);
+            ui.add(egui::Label::new(RichText::new(text).font(head(13.0)).color(TEXT.gamma_multiply(0.9))).truncate());
+        });
+    }
+
+    /// Play (or stop), and with `big` the menu of the other tasks beside it.
+    fn play_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, big: bool) {
+        let t = i18n::strings(self.s.language);
+        let size = if big { Vec2::new(200.0, 46.0) } else { Vec2::new(124.0, 34.0) };
+        if let Some(task) = self.running.as_ref().map(|r| r.task) {
+            let label = if big { format!("{} · {}", t.stop, task_label(task, t)) } else { t.stop.to_string() };
+            let size = if big { Vec2::new(260.0, 46.0) } else { size };
+            if pink_button(ui, &label.to_uppercase(), true, size, ERR).clicked() {
+                self.restart = false;
+                self.stop();
+            }
+        } else {
+            let problems = self.problems();
+            let ready = problems.is_empty();
+            let r = pink_button(ui, &t.play.to_uppercase(), ready, size, ACCENT);
+            let r = if ready { r } else { r.on_hover_text(problems.join("\n")) };
+            if r.clicked() {
+                self.play(ctx);
+            }
+        }
+        if !big {
+            return;
+        }
+        ui.add_space(6.0);
+        let idle = self.running.is_none();
+        let more = egui::Button::new(RichText::new("⋮").size(22.0).color(TEXT))
+            .fill(Color32::from_rgba_unmultiplied(0x24, 0x18, 0x36, 230))
+            .stroke(Stroke::new(1.0, BORDER))
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(40.0, 46.0));
+        let _ = egui::containers::menu::MenuButton::from_button(more).ui(ui, |ui| {
+            ui.set_min_width(220.0);
+            ui.add_enabled_ui(idle, |ui| {
+                if ui.button(t.compile_shaders).on_hover_text(t.compile_shaders_tip).clicked() {
+                    self.shader_stamp = Some(self.stamp());
+                    self.start(Task::Shaders, ctx);
+                }
+                if ui.button(t.warm_pipelines).on_hover_text(t.warm_pipelines_tip).clicked() {
+                    self.start(Task::Warm, ctx);
+                }
+            });
+            if ui.button(t.cache_folder).clicked() {
+                let dir = self.s.cache_dir.trim().to_string();
+                if !dir.is_empty() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                }
+            }
+            if !self.s.simple_mode && ui.button(t.tab_log).clicked() {
+                self.tab = Tab::Log;
+            }
+        });
+    }
+
+    /// The sidebar: the wordmark, then the profiles (home and log) or the
+    /// settings' sections, and at the foot the view mode and the language.
     fn nav(&mut self, ui: &mut egui::Ui) {
         let t = i18n::strings(self.s.language);
         if self.s.simple_mode && !Tab::SIMPLE.contains(&self.tab) {
             self.tab = Tab::Home;
         }
-        ui.label(RichText::new(t.menu_title).font(head(12.0)).color(MUTED));
-        ui.add_space(8.0);
-        let tabs: &[Tab] = if self.s.simple_mode { &Tab::SIMPLE } else { &Tab::ALL };
-        for &tab in tabs {
-            let label = if tab == Tab::Log && !self.log.is_empty() {
-                format!("{} ({})", tab.label(t), self.log.len())
-            } else {
-                tab.label(t).to_string()
-            };
-            nav_item(ui, &mut self.tab, tab, &label, tab.blurb(t));
-            ui.add_space(4.0);
+        let full = ui.max_rect();
+        let (brand, _) = ui.allocate_exact_size(Vec2::new(full.width(), 92.0), egui::Sense::hover());
+        if let Some(tex) = &self.logo {
+            // The wordmark picture, the sidebar's width less its margins.
+            let w = brand.width() - 32.0;
+            let h = w / tex.aspect_ratio();
+            let r = egui::Rect::from_min_size(egui::pos2(brand.left() + 12.0, brand.bottom() - h), Vec2::new(w, h));
+            ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+        } else {
+            wordmark(ui.painter(), egui::pos2(brand.left() + 22.0, brand.bottom() - 2.0));
         }
+        ui.add_space(22.0);
 
-        // View mode + Language picker (always reachable without clutter).
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(8.0);
-        ui.label(RichText::new(t.mode_label).font(head(11.5)).color(MUTED));
-        ui.add_space(4.0);
-        ui.columns(2, |cols| {
-            let simple = self.s.simple_mode;
-            if compact_mode_pill(&mut cols[0], t.simple_mode, simple).clicked() {
-                self.s.simple_mode = true;
-                if !Tab::SIMPLE.contains(&self.tab) {
-                    self.tab = Tab::Home;
-                }
-            }
-            if compact_mode_pill(&mut cols[1], t.advanced_mode, !simple).clicked() {
-                self.s.simple_mode = false;
-            }
-        });
-        ui.add_space(8.0);
-        ui.label(RichText::new(t.language_label).font(head(11.5)).color(MUTED));
-        ui.add_space(4.0);
-        let resolved = self.s.language.resolve();
-        let prev_lang = self.s.language;
-        egui::ComboBox::from_id_salt("ui_language")
-            .width(ui.available_width())
-            .selected_text(self.s.language.picker_label(resolved))
-            .show_ui(ui, |ui| {
-                for lang in Language::ALL {
-                    ui.selectable_value(&mut self.s.language, lang, lang.picker_label(resolved));
+        let settings = self.tab.page() == Page::Settings;
+        group_label(ui, if settings { settings_word(self.s.language) } else { t.tab_profiles });
+        // The list scrolls; the foot keeps its place.
+        let playing = self.running.as_ref().is_some_and(|r| r.task == Task::Play);
+        let foot = if playing { 250.0 } else { 196.0 };
+        egui::ScrollArea::vertical()
+            .id_salt("side_list")
+            .max_height((ui.available_height() - foot).max(60.0))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if settings {
+                    let tabs: &[Tab] = if self.s.simple_mode { &Tab::SETTINGS_SIMPLE } else { &Tab::SETTINGS };
+                    for &tab in tabs {
+                        if side_item(ui, self.tab == tab, tab.label(t)).clicked() {
+                            self.tab = tab;
+                        }
+                    }
+                } else {
+                    self.profile_list(ui);
                 }
             });
-        if self.s.language != prev_lang {
-            self.sync_fonts(ui.ctx());
-            if self.running.is_none() && self.status == t.ready {
-                self.status = i18n::strings(self.s.language).ready.into();
-            }
-        }
 
-        // (Only where there is room below the items: on a short window it stayed
-        // drawn over the last item.)
-        let playing = self.running.as_ref().is_some_and(|r| r.task == Task::Play);
-        if ui.available_height() < if playing { 92.0 } else { 40.0 } {
-            return;
-        }
-        let t = i18n::strings(self.s.language);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            if self.running.as_ref().is_some_and(|r| r.task == Task::Play) {
-                if neon_button(ui, t.game_menu_btn, CYAN, 208.0).clicked() {
-                    self.menu_open = true;
-                }
-                ui.add_space(6.0);
+            ui.add_space(18.0);
+            egui::Frame::new().inner_margin(Margin { left: 22, right: 18, top: 0, bottom: 0 }).show(ui, |ui| {
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    let layer = if self.s.foxhound { "foxhound" } else { "cool_fox" };
+                    ui.label(RichText::new(format!("{APP_TITLE} 4.0 · {}: {layer}", t.layer_prefix)).size(12.0).color(FAINT));
+                    ui.add_space(10.0);
+                    let resolved = self.s.language.resolve();
+                    let prev_lang = self.s.language;
+                    egui::ComboBox::from_id_salt("ui_language")
+                        .width(ui.available_width())
+                        .selected_text(self.s.language.picker_label(resolved))
+                        .show_ui(ui, |ui| {
+                            for lang in Language::ALL {
+                                ui.selectable_value(&mut self.s.language, lang, lang.picker_label(resolved));
+                            }
+                        });
+                    if self.s.language != prev_lang {
+                        self.sync_fonts(ui.ctx());
+                        if self.running.is_none() && self.status == t.ready {
+                            self.status = i18n::strings(self.s.language).ready.into();
+                        }
+                    }
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(t.language_label.to_uppercase()).font(head(11.0)).color(FAINT));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let simple = self.s.simple_mode;
+                        let w = (ui.available_width() - 8.0) / 2.0;
+                        if compact_mode_pill(ui, t.simple_mode, simple, w).clicked() {
+                            self.s.simple_mode = true;
+                            if !Tab::SIMPLE.contains(&self.tab) {
+                                self.tab = Tab::Home;
+                            }
+                        }
+                        if compact_mode_pill(ui, t.advanced_mode, !simple, w).clicked() {
+                            self.s.simple_mode = false;
+                        }
+                    });
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(t.mode_label.to_uppercase()).font(head(11.0)).color(FAINT));
+                    if playing {
+                        ui.add_space(14.0);
+                        if neon_button(ui, t.game_menu_btn, CYAN, ui.available_width()).clicked() {
+                            self.menu_open = true;
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    /// The ready and the saved profiles as a list: one click applies one.
+    fn profile_list(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::strings(self.s.language);
+        let threads = self.threads();
+        let mut picked_saved: Option<usize> = None;
+        let mut picked_preset: Option<Profile> = None;
+        const TINTS: [Color32; 4] = [ACCENT, GOLD, SUNSET, VIOLET];
+        for (i, sp) in self.profiles.iter().enumerate() {
+            let active = self.s.active_saved == sp.name;
+            let sub = if active { t.in_use } else { t.saved_profiles };
+            if profile_row(ui, active, &sp.name, sub, TINTS[(i + 1) % 4]).clicked() {
+                picked_saved = Some(i);
             }
-            let profile = if self.s.active_saved.is_empty() {
-                profile_title(self.s.profile, t)
+        }
+        for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto].into_iter().enumerate() {
+            let active = self.s.active_saved.is_empty() && self.s.profile == p;
+            let sub = if active { t.in_use } else { t.ready_profiles };
+            if profile_row(ui, active, profile_title(p, t), sub, TINTS[i % 4]).on_hover_text(p.blurb()).clicked() {
+                picked_preset = Some(p);
+            }
+        }
+        if self.s.profile == Profile::Custom && self.s.active_saved.is_empty() {
+            profile_row(ui, true, profile_title(Profile::Custom, t), t.in_use, FAINT);
+        }
+        if let Some(i) = picked_saved {
+            self.s = self.profiles[i].applied_to(&self.s);
+        } else if let Some(p) = picked_preset {
+            self.s.apply_profile(p, threads);
+            self.s.active_saved.clear();
+        }
+    }
+
+    /// The top row: the page links at the right; off the home page, Play and
+    /// the run's state at the left.
+    fn top_bar(&mut self, ui: &mut egui::Ui, bar: egui::Rect, ctx: &egui::Context) {
+        let t = i18n::strings(self.s.language);
+        let mut pages = vec![(Page::Home, t.tab_home), (Page::Settings, settings_word(self.s.language))];
+        if !self.s.simple_mode {
+            pages.push((Page::Log, t.tab_log));
+        }
+        let here = self.tab.page();
+        let y = bar.center().y;
+        let mut x = bar.right() - 48.0;
+        for &(page, label) in pages.iter().rev() {
+            let text = label.to_uppercase();
+            let galley = tracked_galley(ui.painter(), &text, display(15.0), TEXT, 1.6);
+            let rect = egui::Align2::RIGHT_CENTER.anchor_size(egui::pos2(x, y), galley.size());
+            let resp = ui
+                .interact(rect.expand2(Vec2::new(10.0, 12.0)), ui.scope_id().with(("page_link", page as u8)), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let col = if page == here {
+                TEXT
+            } else if resp.hovered() {
+                TEXT.gamma_multiply(0.85)
             } else {
-                self.s.active_saved.as_str()
+                MUTED
             };
-            ui.label(RichText::new(format!("{}: {profile}", t.profile_prefix)).size(12.0).color(MUTED));
-            if !self.s.simple_mode {
-                ui.label(
-                    RichText::new(format!("{}: {}", t.layer_prefix, if self.s.foxhound { "foxhound" } else { "cool_fox" }))
-                        .size(12.0)
-                        .color(MUTED),
-                );
+            if page == here {
+                // The current page underlined in the sunset.
+                let line = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() + 6.0), egui::pos2(rect.right(), rect.bottom() + 8.0));
+                hgradient(ui.painter(), line, SUNSET, ACCENT);
+            }
+            ui.painter().galley(rect.min, galley, col);
+            if resp.clicked() {
+                self.tab = match page {
+                    Page::Home => Tab::Home,
+                    Page::Log => Tab::Log,
+                    Page::Settings => {
+                        let tabs: &[Tab] = if self.s.simple_mode { &Tab::SETTINGS_SIMPLE } else { &Tab::SETTINGS };
+                        if tabs.contains(&self.last_settings) { self.last_settings } else { tabs[0] }
+                    }
+                };
+            }
+            x = rect.left() - 40.0;
+        }
+        if here != Page::Home {
+            let area = egui::Rect::from_min_max(egui::pos2(bar.left() + 44.0, y - 17.0), egui::pos2(x - 20.0, y + 17.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(Layout::left_to_right(Align::Center)), |ui| {
+                self.play_controls(ui, ctx, false);
+                ui.add_space(10.0);
+                self.status_dot(ui);
+            });
+        }
+    }
+
+    /// The home page's ground: the banner's sunset at the right, fading into
+    /// black toward the text at the left and the page's foot.
+    fn hero_backdrop(&self, ui: &egui::Ui, full: egui::Rect) {
+        let p = ui.painter_at(full);
+        p.rect_filled(full, CornerRadius::ZERO, HERO_BG);
+        if let Some(tex) = &self.backdrop {
+            // The Vice beach at dusk, covering the page, its sun and skyline
+            // kept at the right (its left is already dark, for the text).
+            let aspect = tex.aspect_ratio();
+            let mut size = Vec2::new(full.height() * aspect, full.height());
+            if size.x < full.width() {
+                size = Vec2::new(full.width(), full.width() / aspect);
+            }
+            let art = egui::Rect::from_min_size(egui::pos2(full.right() - size.x, full.center().y - size.y * 0.5), size);
+            p.image(tex.id(), art, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        let clear = Color32::TRANSPARENT;
+        let left = egui::Rect::from_min_max(full.min, egui::pos2(full.left() + full.width() * 0.45, full.bottom()));
+        hgradient(&p, left, HERO_BG.gamma_multiply(0.9), clear);
+        let top = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), full.top() + TOP_BAR + 30.0));
+        vgradient(&p, top, &[(0.0, HERO_BG.gamma_multiply(0.85)), (1.0, clear)]);
+        let foot = egui::Rect::from_min_max(egui::pos2(full.left(), full.bottom() - full.height() * 0.42), full.max);
+        vgradient(&p, foot, &[(0.0, clear), (1.0, HERO_BG)]);
+    }
+
+    /// The banner's wordmark (its left part), `width` wide.
+    fn hero_logo(&self, ui: &mut egui::Ui, width: f32) {
+        let aspect = self.logo.as_ref().map_or(3.0, |t| t.aspect_ratio());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, width / aspect), egui::Sense::hover());
+        if let Some(tex) = &self.logo {
+            let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter().image(tex.id(), rect, whole, Color32::WHITE);
+        } else {
+            ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, APP_TITLE, display(40.0), TEXT);
+        }
+    }
+
+    /// What a run will use, in a row of large values over small labels.
+    fn hero_stats(&self, ui: &mut egui::Ui) {
+        let t = i18n::strings(self.s.language);
+        let console = match self.s.console {
+            Console::SeriesS => "Series S",
+            Console::SeriesX => "Series X",
+        };
+        let upscaler = match self.s.upscaler {
+            Upscaler::Own => t.upscaler_own.to_string(),
+            Upscaler::Fsr => format!("FSR {}", mode_title(self.s.effective_mode(), t)),
+            Upscaler::Dlss => format!("DLSS {}", mode_title(self.s.effective_mode(), t)),
+        };
+        let framegen = match self.s.framegen {
+            FrameGen::Off => t.off.to_string(),
+            FrameGen::Fsr => "FSR 2X".to_string(),
+            FrameGen::Dlss => format!("DLSS {}X", self.s.framegen_x.clamp(2, 6)),
+        };
+        let gpu = self.hw.lock().unwrap().as_ref().map(|h| short_gpu(&h.gpu)).unwrap_or_else(|| "…".into());
+        // (The profile is the sidebar's highlighted row.)
+        let stats = [
+            (console.to_string(), t.console_label),
+            (upscaler, t.upscaler_label),
+            (framegen, t.framegen_label),
+            (gpu, t.hw_gpu),
+        ];
+        ui.horizontal(|ui| {
+            for (i, (value, label)) in stats.iter().enumerate() {
+                if i > 0 {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 34.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_white_alpha(28));
+                    ui.add_space(12.0);
+                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(value).font(display(18.0)).color(TEXT));
+                    ui.label(RichText::new(*label).size(12.5).color(MUTED));
+                });
+                ui.add_space(12.0);
             }
         });
     }
 
-    fn center(&mut self, ui: &mut egui::Ui) {
+    fn center(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let t = i18n::strings(self.s.language);
-        let tab = self.tab;
-        page_title(ui, tab.label(t), tab.blurb(t));
-        if tab == Tab::Log {
-            self.tools_ui(ui);
-            ui.add_space(10.0);
-            self.log_ui(ui);
-            return;
+        if self.s.simple_mode && !Tab::SIMPLE.contains(&self.tab) {
+            self.tab = Tab::Home;
         }
-        egui::ScrollArea::vertical()
-            .id_salt(("page", tab as u8))
-            .auto_shrink([false, false])
-            .show(ui, |ui| match tab {
-                Tab::Home => self.home(ui),
-                Tab::Profiles => self.profiles_page(ui),
-                Tab::New => self.new_features(ui),
-                _ => self.settings_ui(ui, tab),
-            });
+        let tab = self.tab;
+        if tab.page() == Page::Settings {
+            self.last_settings = tab;
+        }
+        let full = ui.max_rect();
+        if tab == Tab::Home {
+            self.hero_backdrop(ui, full);
+        }
+        let bar = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), TOP_BAR));
+        self.top_bar(ui, bar, ctx);
+        let body = egui::Rect::from_min_max(egui::pos2(full.left(), bar.bottom()), full.max);
+        if tab != Tab::Home {
+            ui.painter().hline(body.x_range(), body.top(), Stroke::new(1.0, BORDER));
+        }
+        let pad = Margin { left: 48, right: 48, top: 26, bottom: 40 };
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+            if tab == Tab::Log {
+                egui::Frame::new().inner_margin(Margin { bottom: 16, ..pad }).show(ui, |ui| {
+                    page_title(ui, tab.label(t), tab.blurb(t));
+                    self.tools_ui(ui);
+                    ui.add_space(10.0);
+                    self.log_ui(ui);
+                });
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt(("page", tab as u8))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if tab == Tab::Home {
+                        self.home(ui, ctx, body.height());
+                        return;
+                    }
+                    egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+                        ui.set_max_width(920.0);
+                        page_title(ui, tab.label(t), tab.blurb(t));
+                        match tab {
+                            Tab::Profiles => self.profiles_page(ui),
+                            Tab::New => self.new_features(ui),
+                            _ => self.settings_ui(ui, tab),
+                        }
+                    });
+                });
+        });
+    }
+
+    /// Home: the hero (the wordmark, Play, what a run will use) filling the
+    /// view, and below it the game, hardware and update cards.
+    fn home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, view_h: f32) {
+        let t = i18n::strings(self.s.language);
+        let (hero, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), view_h.max(500.0)), egui::Sense::hover());
+        let col_w = (hero.width() - 96.0).clamp(320.0, 640.0);
+        let area = egui::Rect::from_min_max(
+            egui::pos2(hero.left() + 48.0, hero.top() + 10.0),
+            egui::pos2(hero.left() + 48.0 + col_w, hero.bottom() - 40.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(Layout::bottom_up(Align::Min)), |ui| {
+            self.hero_stats(ui);
+            ui.add_space(20.0);
+            self.status_dot(ui);
+            ui.add_space(12.0);
+            ui.horizontal(|ui| self.play_controls(ui, ctx, true));
+            ui.add_space(20.0);
+            ui.add(egui::Label::new(RichText::new(t.subtitle).size(15.0).color(TEXT.gamma_multiply(0.82))).wrap());
+            ui.add_space(14.0);
+            self.hero_logo(ui, col_w.min(520.0));
+        });
+        egui::Frame::new().inner_margin(Margin { left: 48, right: 48, top: 8, bottom: 40 }).show(ui, |ui| {
+            ui.set_max_width(1100.0);
+            self.home_details(ui);
+        });
     }
 
     /// Profiles: the ready ones, the user's own saved ones (load, overwrite,
@@ -1248,7 +1570,7 @@ impl App {
         ui.add_space(12.0);
     }
 
-    fn home(&mut self, ui: &mut egui::Ui) {
+    fn home_details(&mut self, ui: &mut egui::Ui) {
         let t = i18n::strings(self.s.language);
         let simple = self.s.simple_mode;
         if !simple {
@@ -1342,6 +1664,13 @@ impl App {
                 if !simple {
                     note(ui, MUTED, t.console_hint);
                 }
+                ui.add_space(6.0);
+                toggle_row(
+                    ui,
+                    "Oyun açılınca launcher'ı kapat",
+                    "Oyun başladığında arka planda kaynak harcamamak için launcher otomatik kapanır.",
+                    &mut self.s.close_on_launch,
+                );
                 let emu = self.s.emulator(&self.launcher_dir);
                 if !simple || !emu.exists() {
                     ui.add_space(10.0);
@@ -1402,6 +1731,8 @@ impl App {
                 note(ui, CYAN, t.in_game_hint);
                 ui.add_space(4.0);
                 note(ui, TEXT, t.f3_drive_hint);
+                ui.add_space(4.0);
+                note(ui, TEXT, t.f4_hud_hint);
             });
         });
     }
@@ -1691,6 +2022,8 @@ impl App {
             ui.add_space(6.0);
             ui.label(RichText::new(t.driving_mode_title).strong().color(CYAN));
             note(ui, MUTED, t.driving_mode_desc);
+            ui.add_space(4.0);
+            note(ui, TEXT, t.f4_hud_hint);
         });
 
         }
@@ -1733,6 +2066,7 @@ impl App {
                     });
                 }
                 changed |= slider_row(ui, t.ambient_label, t.ambient_hint, &mut self.s.ambient, 0.0..=2.0);
+                changed |= toggle_row(ui, t.show_hud_t, t.show_hud_h, &mut self.s.show_hud);
             });
             section(ui, t.sec_lod, |ui| {
                 let mut preset: u8 = if self.s.lod_scale < 0.05 && self.s.small_cull < 0.25 {
@@ -1767,6 +2101,12 @@ impl App {
                         }
                     });
                 });
+                changed |= toggle_row(
+                    ui,
+                    "Ağaçları gizle (FPS artışı)",
+                    "Ağaç ve yaprak çizimlerini atlar (VICTORY_NO_TREES=1).",
+                    &mut self.s.no_trees,
+                );
             });
         } else {
         section(ui, t.sec_upscale, |ui| {
@@ -1800,6 +2140,7 @@ impl App {
                     &mut self.s.native_1440p,
                 );
             }
+            changed |= toggle_row(ui, t.show_hud_t, t.show_hud_h, &mut self.s.show_hud);
         });
         section(ui, t.sec_picture, |ui| {
             if self.s.fidelityfx_path() && self.s.console == Console::SeriesS {
@@ -1933,6 +2274,12 @@ impl App {
                 "256 px yerine 128 px / 7 mip kullanır (VICTORY_LOW_VOLUMETRIC=1).",
                 &mut self.s.low_volumetric,
             );
+            changed |= toggle_row(
+                ui,
+                "Ağaçları gizle (FPS artışı)",
+                "Ağaç ve yaprak çizimlerini atlar (VICTORY_NO_TREES=1).",
+                &mut self.s.no_trees,
+            );
         });
         }
 
@@ -2043,74 +2390,6 @@ impl App {
                     });
             });
     }
-
-    fn actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let t = i18n::strings(self.s.language);
-        ui.horizontal(|ui| {
-            if self.s.simple_mode {
-                let problems = self.problems();
-                if let Some(first) = problems.first() {
-                    ui.label(RichText::new(format!("⚠ {first}")).color(WARN));
-                } else {
-                    let active = if self.s.active_saved.is_empty() {
-                        profile_title(self.s.profile, t)
-                    } else {
-                        self.s.active_saved.as_str()
-                    };
-                    ui.label(
-                        RichText::new(format!("{}: {active}  ·  F1 / F3", t.profile_prefix))
-                            .size(13.0)
-                            .color(MUTED),
-                    );
-                }
-            } else {
-                let idle = self.running.is_none();
-                ui.add_enabled_ui(idle, |ui| {
-                    if secondary(ui, t.compile_shaders)
-                        .on_hover_text(t.compile_shaders_tip)
-                        .clicked()
-                    {
-                        self.shader_stamp = Some(self.stamp());
-                        self.start(Task::Shaders, ctx);
-                    }
-                    if secondary(ui, t.warm_pipelines)
-                        .on_hover_text(t.warm_pipelines_tip)
-                        .clicked()
-                    {
-                        self.start(Task::Warm, ctx);
-                    }
-                });
-                if secondary(ui, t.cache_folder).clicked() {
-                    let dir = self.s.cache_dir.trim().to_string();
-                    if !dir.is_empty() {
-                        let _ = std::fs::create_dir_all(&dir);
-                        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
-                    }
-                }
-            }
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(r) = &self.running {
-                    let label = format!("{} · {}", t.stop, task_label(r.task, t));
-                    if play_button(ui, &label, true, (ERR, Color32::from_rgb(0x8B, 0x3D, 0xFF))).clicked() {
-                        self.restart = false;
-                        self.stop();
-                    }
-                } else {
-                    let ready = self.problems().is_empty();
-                    let r = play_button(ui, t.play, ready, (ACCENT, SUNSET));
-                    let r = if ready {
-                        r
-                    } else {
-                        r.on_hover_text(self.problems().join("\n"))
-                    };
-                    if r.clicked() {
-                        self.play(ctx);
-                    }
-                }
-            });
-        });
-    }
 }
 
 
@@ -2130,9 +2409,9 @@ impl App {
         let size = Vec2::new((monitor.x - 80.0).min(1180.0), (monitor.y - 120.0).min(900.0));
         let banner = self.banner.clone();
         let id = egui::ViewportId::from_hash_of("victory-game-menu");
-        let win_title = "Neon Riptide VI · Game Menu";
+        let win_title = format!("{APP_TITLE} · Game Menu");
         let builder = egui::ViewportBuilder::default()
-            .with_title(win_title)
+            .with_title(win_title.clone())
             .with_inner_size(size)
             .with_position(((monitor - size) * 0.5).to_pos2())
             .with_decorations(false)
@@ -2152,7 +2431,7 @@ impl App {
                 // keys and the held cursor stayed the game's. The game allowed any
                 // process the front when it sent F1.)
                 if self.menu_frames % 5 == 1 {
-                    bring_to_front(win_title);
+                    bring_to_front(&win_title);
                 }
                 vctx.request_repaint();
             }
@@ -2265,170 +2544,252 @@ fn head(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(HEAD.into()))
 }
 
+fn display(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(DISPLAY.into()))
+}
+
+fn script(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SCRIPT.into()))
+}
+
+/// Text laid out with `spacing` points between its letters.
+fn tracked_galley(p: &egui::Painter, text: &str, font: FontId, color: Color32, spacing: f32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat { font_id: font, color, extra_letter_spacing: spacing, ..Default::default() },
+    );
+    p.layout_job(job)
+}
+
+/// "Neon" and "VI" bold, "Riptide" in pink script between them, from the
+/// baseline's left end `at`.
+fn wordmark(p: &egui::Painter, at: egui::Pos2) {
+    let mut x = at.x;
+    // (Segoe Script stands taller over its baseline: set lower to sit on it.)
+    for (text, font, col, drop) in [
+        ("Neon", display(23.0), TEXT, 0.0),
+        (" Riptide", script(23.0), ACCENT, 6.0),
+        (" VI", display(23.0), TEXT, 0.0),
+    ] {
+        let r = p.text(egui::pos2(x, at.y + drop), egui::Align2::LEFT_BOTTOM, text, font, col);
+        x = r.right();
+    }
+}
+
+/// A small upper-case heading of the sidebar.
+fn group_label(ui: &mut egui::Ui, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), egui::Sense::hover());
+    let galley = tracked_galley(ui.painter(), &text.to_uppercase(), head(11.0), FAINT, 1.3);
+    ui.painter().galley(egui::pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, FAINT);
+}
+
+/// A section of the settings in the sidebar: a tile behind the current one
+/// and a pink bar at the window's edge.
+fn side_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    let tile = egui::Rect::from_min_max(egui::pos2(rect.left() + 10.0, rect.top() + 2.0), egui::pos2(rect.right() - 10.0, rect.bottom() - 2.0));
+    if selected {
+        p.rect_filled(tile, CornerRadius::same(8), CARD_HI);
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 11.0), egui::pos2(rect.left() + 3.0, rect.bottom() - 11.0));
+        p.rect_filled(bar, CornerRadius { nw: 0, sw: 0, ne: 2, se: 2 }, ACCENT);
+    } else if resp.hovered() {
+        p.rect_filled(tile, CornerRadius::same(8), Color32::from_rgb(0x16, 0x0E, 0x22));
+    }
+    let (font, col) = if selected { (head(14.5), TEXT) } else { (FontId::proportional(14.5), TEXT.gamma_multiply(0.7)) };
+    p.text(egui::pos2(rect.left() + 22.0, rect.center().y), egui::Align2::LEFT_CENTER, label, font, col);
+    resp
+}
+
+/// A profile in the sidebar's list: a lettered tile, its name and a line under it.
+fn profile_row(ui: &mut egui::Ui, selected: bool, name: &str, sub: &str, tint: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    let tile = egui::Rect::from_min_max(egui::pos2(rect.left() + 10.0, rect.top() + 4.0), egui::pos2(rect.right() - 10.0, rect.bottom() - 4.0));
+    if selected {
+        p.rect_filled(tile, CornerRadius::same(8), CARD_HI);
+    } else if resp.hovered() {
+        p.rect_filled(tile, CornerRadius::same(8), Color32::from_rgb(0x16, 0x0E, 0x22));
+    }
+    let avatar = egui::Rect::from_min_size(egui::pos2(rect.left() + 22.0, rect.center().y - 16.0), Vec2::splat(32.0));
+    p.rect_filled(avatar, CornerRadius::same(8), tint.gamma_multiply(0.22));
+    p.rect_stroke(avatar, CornerRadius::same(8), Stroke::new(1.0, tint.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    p.text(avatar.center(), egui::Align2::CENTER_CENTER, initial, display(15.0), tint);
+    let x = avatar.right() + 12.0;
+    let max_w = rect.right() - 18.0 - x;
+    let name_g = p.layout(name.to_string(), head(14.5), TEXT, f32::INFINITY);
+    let name_g = if name_g.size().x > max_w {
+        let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), head(14.5), TEXT);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
+        p.layout_job(job)
+    } else {
+        name_g
+    };
+    p.galley(egui::pos2(x, rect.center().y - 17.0), name_g, TEXT);
+    let sub_col = if selected { CYAN } else { FAINT };
+    p.text(egui::pos2(x, rect.center().y + 3.0), egui::Align2::LEFT_TOP, sub, FontId::proportional(11.0), sub_col);
+    resp
+}
+
+/// A boxed card with a title.
 fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(CARD)
         .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(16))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title.to_uppercase()).font(head(15.0)).color(CYAN));
-            ui.add_space(8.0);
+            ui.label(RichText::new(title).font(head(16.0)).color(TEXT));
+            ui.add_space(10.0);
             body(ui);
         });
 }
 
+/// A group of settings: a title over rows divided by lines, no box.
 fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    card(ui, title, body);
-    ui.add_space(14.0);
+    ui.label(RichText::new(title).font(head(17.0)).color(TEXT));
+    ui.add_space(8.0);
+    divider(ui);
+    body(ui);
+    ui.add_space(30.0);
 }
 
-/// A card for a feature: a neon bar at its left, a title and a badge.
+fn divider(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::ZERO, BORDER);
+}
+
+/// A boxed card for a feature, its title with a tag.
 fn feature_card(ui: &mut egui::Ui, title: &str, badge: &str, col: Color32, body: impl FnOnce(&mut egui::Ui)) {
-    let r = egui::Frame::new()
+    egui::Frame::new()
         .fill(CARD)
         .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin { left: 22, right: 16, top: 16, bottom: 16 })
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).font(head(17.0)).color(TEXT));
+                ui.label(RichText::new(title).font(head(16.0)).color(TEXT));
                 badge_chip(ui, badge, col);
             });
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             body(ui);
         });
-    let rect = r.response.rect;
-    let bar = egui::Rect::from_min_max(rect.min + Vec2::new(0.0, 12.0), egui::pos2(rect.left() + 4.0, rect.bottom() - 12.0));
-    ui.painter().rect_filled(bar, CornerRadius::same(2), col);
 }
 
+/// A small outlined upper-case tag.
 fn badge_chip(ui: &mut egui::Ui, text: &str, col: Color32) {
     egui::Frame::new()
-        .fill(col.gamma_multiply(0.18))
-        .stroke(Stroke::new(1.0, col))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(8, 2))
+        .stroke(Stroke::new(1.0, col.gamma_multiply(0.8)))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(6, 1))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).font(head(11.5)).color(col));
+            ui.label(RichText::new(text.to_uppercase()).font(display(10.0)).color(col));
         });
 }
 
 fn bullet(ui: &mut egui::Ui, title: &str, text: &str) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), egui::Sense::hover());
-        let c = rect.center();
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![c + Vec2::new(0.0, -4.5), c + Vec2::new(4.5, 0.0), c + Vec2::new(0.0, 4.5), c + Vec2::new(-4.5, 0.0)],
-            CYAN,
-            Stroke::NONE,
-        ));
+        ui.painter().circle_filled(rect.center(), 3.0, ACCENT);
         ui.vertical(|ui| {
-            ui.label(RichText::new(title).strong().color(TEXT));
-            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(MUTED)).wrap());
+            ui.label(RichText::new(title).font(head(14.0)).color(TEXT));
+            ui.add(egui::Label::new(RichText::new(text).size(13.0).color(MUTED)).wrap());
         });
     });
     ui.add_space(4.0);
 }
 
+/// A page's heading and the line under it.
 fn page_title(ui: &mut egui::Ui, title: &str, blurb: &str) {
-    ui.label(RichText::new(title.to_uppercase()).font(head(28.0)).color(TEXT));
-    ui.label(RichText::new(blurb).color(MUTED));
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(150.0, 4.0), egui::Sense::hover());
-    hgradient(ui.painter(), rect, ACCENT, SUNSET);
-    ui.add_space(14.0);
+    ui.label(RichText::new(title).font(display(22.0)).color(TEXT));
+    ui.add_space(2.0);
+    ui.label(RichText::new(blurb).size(13.5).color(MUTED));
+    ui.add_space(26.0);
 }
 
-fn nav_item(ui: &mut egui::Ui, tab: &mut Tab, mine: Tab, label: &str, blurb: &str) {
-    let sel = *tab == mine;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), egui::Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hot = ui.ctx().animate_bool_responsive(resp.id, sel || resp.hovered());
-    let p = ui.painter();
-    if hot > 0.0 {
-        p.rect_filled(rect, CornerRadius::same(10), lerp(PANEL, if sel { CARD_HI } else { CARD }, hot));
-    }
-    if sel {
-        let bar = egui::Rect::from_min_max(rect.min + Vec2::new(0.0, 10.0), egui::pos2(rect.left() + 4.0, rect.bottom() - 10.0));
-        p.rect_filled(bar, CornerRadius::same(2), ACCENT);
-    }
-    p.text(
-        rect.min + Vec2::new(16.0, 7.0),
-        egui::Align2::LEFT_TOP,
-        label,
-        head(16.0),
-        if sel { ACCENT } else { TEXT },
-    );
-    p.text(rect.min + Vec2::new(16.0, 27.0), egui::Align2::LEFT_TOP, blurb, FontId::proportional(12.0), MUTED);
-    if resp.clicked() {
-        *tab = mine;
-    }
-}
-
-/// The big action: a slanted neon slab from one colour to another.
-fn play_button(ui: &mut egui::Ui, label: &str, enabled: bool, (from, to): (Color32, Color32)) -> egui::Response {
-    let size = Vec2::new(240.0, 52.0);
+/// The main action: a flat rounded button in `col`, its words upper-case.
+fn pink_button(ui: &mut egui::Ui, label: &str, enabled: bool, size: Vec2, col: Color32) -> egui::Response {
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
-    let t = ui.ctx().animate_bool_responsive(resp.id, enabled && resp.hovered());
-    let (from, to) = if enabled { (from, to) } else { (from.gamma_multiply(0.35), to.gamma_multiply(0.35)) };
-    let skew = 14.0;
-    let pts = [
-        egui::pos2(rect.left() + skew, rect.top()),
-        egui::pos2(rect.right(), rect.top()),
-        egui::pos2(rect.right() - skew, rect.bottom()),
-        egui::pos2(rect.left(), rect.bottom()),
-    ];
+    let hot = ui.ctx().animate_bool_responsive(resp.id, enabled && resp.hovered());
+    let rect = if resp.is_pointer_button_down_on() { rect.translate(Vec2::new(0.0, 1.0)) } else { rect };
     let p = ui.painter();
-    // Glow when hovered.
-    for k in 1..=3 {
-        let grow = k as f32 * 2.5 * t;
-        if grow <= 0.0 {
-            break;
-        }
-        let g = vec![
-            pts[0] + Vec2::new(0.0, -grow),
-            pts[1] + Vec2::new(grow, -grow),
-            pts[2] + Vec2::new(0.0, grow),
-            pts[3] + Vec2::new(-grow, grow),
-        ];
-        p.add(egui::Shape::closed_line(g, Stroke::new(2.0, from.gamma_multiply(0.25 * t))));
+    if enabled && col == ACCENT {
+        // The VI logo's sunset, left to right: orange, pink, violet.
+        let lift = |c: Color32| lerp(c, Color32::WHITE, 0.12 * hot);
+        sunset_fill(p, rect, 8.0, &[(0.0, lift(SUNSET)), (0.55, lift(ACCENT)), (1.0, lift(VIOLET))]);
+    } else {
+        let fill = if enabled { lerp(col, Color32::WHITE, 0.10 * hot) } else { lerp(CARD_HI, col, 0.25) };
+        p.rect_filled(rect, CornerRadius::same(8), fill);
     }
-    let mut m = egui::Mesh::default();
-    for (i, pt) in pts.iter().enumerate() {
-        m.colored_vertex(*pt, if i == 1 || i == 2 { to } else { from });
-    }
-    m.add_triangle(0, 1, 2);
-    m.add_triangle(0, 2, 3);
-    p.add(egui::Shape::mesh(m));
-    p.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        head(20.0),
-        if enabled { ON_ACCENT } else { MUTED },
-    );
+    let text_col = if enabled { ON_ACCENT } else { MUTED };
+    let galley = tracked_galley(p, label, display((size.y * 0.36).clamp(13.0, 17.0)), text_col, 1.4);
+    p.galley(rect.center() - galley.size() / 2.0, galley, text_col);
     resp
 }
 
-/// An outlined neon button.
+/// A rounded rectangle filled left to right through `stops` (0..1).
+fn sunset_fill(p: &egui::Painter, rect: egui::Rect, radius: f32, stops: &[(f32, Color32)]) {
+    let at = |x: f32| {
+        let t = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let i = stops.windows(2).position(|w| t <= w[1].0).unwrap_or(stops.len() - 2);
+        let ((t0, c0), (t1, c1)) = (stops[i], stops[i + 1]);
+        lerp(c0, c1, ((t - t0) / (t1 - t0).max(1e-6)).clamp(0.0, 1.0))
+    };
+    // The outline: four quarter circles.
+    let r = radius.min(rect.height() / 2.0);
+    let mut outline = Vec::new();
+    for (c, a0) in [
+        (egui::pos2(rect.right() - r, rect.top() + r), -90.0f32),
+        (egui::pos2(rect.right() - r, rect.bottom() - r), 0.0),
+        (egui::pos2(rect.left() + r, rect.bottom() - r), 90.0),
+        (egui::pos2(rect.left() + r, rect.top() + r), 180.0),
+    ] {
+        for k in 0..=6 {
+            let a = (a0 + 15.0 * k as f32).to_radians();
+            outline.push(c + Vec2::new(a.cos(), a.sin()) * r);
+        }
+    }
+    // A fan from the middle, each corner coloured by where it lies.
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(rect.center(), at(rect.center().x));
+    for pt in &outline {
+        m.colored_vertex(*pt, at(pt.x));
+    }
+    let n = outline.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(egui::Shape::mesh(m));
+    // A soft edge (the fan itself is not smoothed).
+    p.add(egui::Shape::closed_line(outline, Stroke::new(1.0, at(rect.center().x).gamma_multiply(0.6))));
+}
+
+/// The in-game menu's big action (kept for its call): a pink button.
+fn play_button(ui: &mut egui::Ui, label: &str, enabled: bool, (from, _to): (Color32, Color32)) -> egui::Response {
+    pink_button(ui, &label.to_uppercase(), enabled, Vec2::new(220.0, 46.0), from)
+}
+
+/// A secondary button: a dark fill, red words for the dangerous ones.
 fn neon(label: &str, col: Color32, width: f32) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(label).font(head(15.0)).color(col))
-        .fill(col.gamma_multiply(0.10))
-        .stroke(Stroke::new(1.5, col))
+    let text = if col == ERR { ERR } else { TEXT };
+    egui::Button::new(RichText::new(label).font(head(14.0)).color(text))
+        .fill(CARD_HI)
+        .stroke(Stroke::new(1.0, if col == ERR { ERR.gamma_multiply(0.5) } else { BORDER }))
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(width, 44.0))
+        .min_size(Vec2::new(width, 36.0))
 }
 
 fn neon_button(ui: &mut egui::Ui, label: &str, col: Color32, width: f32) -> egui::Response {
     ui.add(neon(label, col, width)).on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-fn secondary(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    neon_button(ui, label, CYAN, 170.0)
 }
 
 fn kv(ui: &mut egui::Ui, k: &str, v: &str) {
@@ -2439,24 +2800,25 @@ fn kv(ui: &mut egui::Ui, k: &str, v: &str) {
 }
 
 fn note(ui: &mut egui::Ui, col: Color32, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).size(12.5).color(col)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).size(13.0).color(col)).wrap());
 }
 
+/// A setting: its name and what it does at the left, the control at the
+/// right, a line under it.
 fn row(ui: &mut egui::Ui, title: &str, hint: &str, control: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(14.0);
     ui.horizontal(|ui| {
         let avail = ui.available_width();
-        let w = (avail - 300.0).max(avail * 0.40);
+        let w = (avail - 320.0).max(avail * 0.42);
         ui.vertical(|ui| {
             ui.set_width(w);
-            ui.label(RichText::new(title).color(TEXT));
-            ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(MUTED)).wrap());
+            ui.label(RichText::new(title).font(head(14.5)).color(TEXT));
+            ui.add(egui::Label::new(RichText::new(hint).size(13.0).color(MUTED)).wrap());
         });
         ui.with_layout(Layout::right_to_left(Align::Center), control);
     });
-    ui.add_space(6.0);
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::ZERO, BORDER.gamma_multiply(0.6));
-    ui.add_space(6.0);
+    ui.add_space(14.0);
+    divider(ui);
 }
 
 fn toggle_row(ui: &mut egui::Ui, title: &str, hint: &str, v: &mut bool) -> bool {
@@ -2506,9 +2868,9 @@ fn slider_row(
     changed
 }
 
-/// A neon switch.
+/// A switch: pink when on.
 fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
-    let size = Vec2::new(48.0, 26.0);
+    let size = Vec2::new(40.0, 22.0);
     let (rect, mut resp) = ui.allocate_exact_size(size, egui::Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -2516,18 +2878,19 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
     let p = ui.painter();
-    if t > 0.0 {
-        p.rect_stroke(
-            rect.expand(2.5),
-            CornerRadius::same(15),
-            Stroke::new(2.0, ACCENT.gamma_multiply(0.30 * t)),
-            egui::StrokeKind::Outside,
-        );
-    }
-    p.rect_filled(rect, CornerRadius::same(13), lerp(BORDER, ACCENT, t));
-    let x = egui::lerp(rect.left() + 13.0..=rect.right() - 13.0, t);
-    p.circle_filled(egui::pos2(x, rect.center().y), 9.5, if *on { ON_ACCENT } else { TEXT });
+    p.rect_filled(rect, CornerRadius::same(11), lerp(Color32::from_rgb(0x41, 0x30, 0x5C), ACCENT, t));
+    let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
+    p.circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// "NVIDIA GeForce RTX 3060" as "RTX 3060".
+fn short_gpu(name: &str) -> String {
+    let mut s = name.trim();
+    for prefix in ["NVIDIA ", "GeForce ", "AMD ", "Radeon ", "Intel(R) ", "Intel "] {
+        s = s.strip_prefix(prefix).unwrap_or(s);
+    }
+    if s.is_empty() { "—".into() } else { s.to_string() }
 }
 
 /// ASCII case-insensitive substring test without allocating.
@@ -2663,33 +3026,17 @@ fn palm(p: &egui::Painter, base: egui::Pos2, height: f32, lean: f32) {
     }
 }
 
-/// Text with a neon glow.
-fn neon_text(p: &egui::Painter, at: egui::Pos2, text: &str, size: f32, col: Color32) {
-    for (r, a) in [(4.0f32, 0.07f32), (2.5, 0.12), (1.2, 0.22)] {
-        for k in 0..8 {
-            let ang = k as f32 * std::f32::consts::TAU / 8.0;
-            p.text(at + Vec2::new(ang.cos(), ang.sin()) * r, egui::Align2::LEFT_TOP, text, head(size), col.gamma_multiply(a));
-        }
-    }
-    p.text(at, egui::Align2::LEFT_TOP, text, head(size), lerp(col, Color32::WHITE, 0.45));
-}
-
 fn apply_fonts(ctx: &egui::Context, include_cjk: bool) {
-    // Segoe UI for text, Bahnschrift for headings; optionally add CJK Windows fallback fonts.
+    // Segoe UI for text, its Semibold for headings, its Bold for titles, Segoe
+    // Script for the wordmark; optionally Windows' CJK fonts as fallbacks.
     let mut fonts = FontDefinitions::default();
-    for (name, file) in [("segoe", "segoeui.ttf"), ("bahn", "bahnschrift.ttf")] {
+    for (name, file) in [("segoe", "segoeui.ttf"), ("semibold", "seguisb.ttf"), ("bold", "segoeuib.ttf"), ("script", "segoesc.ttf")] {
         if let Ok(bytes) = std::fs::read(format!("C:\\Windows\\Fonts\\{file}")) {
-            fonts
-                .font_data
-                .insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+            fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(bytes)));
         }
     }
     if fonts.font_data.contains_key("segoe") {
-        fonts
-            .families
-            .entry(FontFamily::Proportional)
-            .or_default()
-            .insert(0, "segoe".into());
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
     }
     if include_cjk {
         for (idx, file) in ["msyh.ttc", "YuGothR.ttc", "meiryo.ttc", "simhei.ttf", "msgothic.ttc"].iter().enumerate() {
@@ -2700,12 +3047,16 @@ fn apply_fonts(ctx: &egui::Context, include_cjk: bool) {
             }
         }
     }
-    let mut heading: Vec<String> = Vec::new();
-    if fonts.font_data.contains_key("bahn") {
-        heading.push("bahn".into());
+    // Every named family exists, the text face behind its own.
+    let text = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    for (family, face) in [(HEAD, "semibold"), (DISPLAY, "bold"), (SCRIPT, "script")] {
+        let mut list: Vec<String> = Vec::new();
+        if fonts.font_data.contains_key(face) {
+            list.push(face.into());
+        }
+        list.extend(text.iter().cloned());
+        fonts.families.insert(FontFamily::Name(family.into()), list);
     }
-    heading.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
-    fonts.families.insert(FontFamily::Name(HEAD.into()), heading);
     ctx.set_fonts(fonts);
 }
 
@@ -2713,24 +3064,35 @@ fn setup_style(ctx: &egui::Context, include_cjk: bool) {
     apply_fonts(ctx, include_cjk);
 
     let mut v = egui::Visuals::dark();
+    let hover = Color32::from_rgb(0x2D, 0x20, 0x43);
+    let edge = Color32::from_rgb(0x41, 0x30, 0x5C);
     v.panel_fill = BG;
-    v.window_fill = PANEL;
+    v.window_fill = Color32::from_rgb(0x17, 0x10, 0x25);
     v.window_stroke = Stroke::new(1.0, BORDER);
-    v.extreme_bg_color = Color32::from_rgb(0x08, 0x05, 0x18);
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.extreme_bg_color = Color32::from_rgb(0x0A, 0x06, 0x12);
+    v.faint_bg_color = CARD;
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = ACCENT_DIM;
     v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.hyperlink_color = CYAN;
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = CornerRadius::same(8);
+    }
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.inactive.bg_fill = CARD_HI;
     v.widgets.inactive.weak_bg_fill = CARD_HI;
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(0x33, 0x22, 0x66);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x33, 0x22, 0x66);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, CYAN);
+    v.widgets.hovered.bg_fill = hover;
+    v.widgets.hovered.weak_bg_fill = hover;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, edge);
     v.widgets.active.bg_fill = ACCENT_DIM;
     v.widgets.active.weak_bg_fill = ACCENT_DIM;
     v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    v.widgets.open.bg_fill = hover;
+    v.widgets.open.weak_bg_fill = hover;
+    v.widgets.open.bg_stroke = Stroke::new(1.0, edge);
     v.slider_trailing_fill = true;
     ctx.set_visuals(v);
 
@@ -2738,7 +3100,7 @@ fn setup_style(ctx: &egui::Context, include_cjk: bool) {
         s.spacing.item_spacing = Vec2::new(8.0, 6.0);
         s.spacing.button_padding = Vec2::new(12.0, 6.0);
         s.spacing.interact_size.y = 30.0;
-        s.spacing.slider_width = 150.0;
+        s.spacing.slider_width = 160.0;
         s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.5));
         s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.5));
     });
@@ -2747,11 +3109,11 @@ fn setup_style(ctx: &egui::Context, include_cjk: bool) {
 /// One choice of several; whether it was picked now.
 fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, mine: T, label: &str) -> bool {
     let sel = *v == mine;
-    let b = egui::Button::new(RichText::new(label).font(head(14.5)).color(if sel { ON_ACCENT } else { TEXT }))
-        .fill(if sel { ACCENT } else { CARD_HI })
-        .stroke(Stroke::new(1.0, if sel { ACCENT } else { BORDER }))
+    let b = egui::Button::new(RichText::new(label).font(head(14.0)).color(if sel { TEXT } else { MUTED }))
+        .fill(if sel { ACCENT_DIM } else { Color32::TRANSPARENT })
+        .stroke(Stroke::new(if sel { 1.5 } else { 1.0 }, if sel { ACCENT } else { BORDER }))
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(96.0, 34.0))
+        .min_size(Vec2::new(88.0, 34.0))
         .wrap_mode(egui::TextWrapMode::Extend);
     let picked = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !sel;
     if picked {
@@ -2760,13 +3122,13 @@ fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, mine: T, label: 
     picked
 }
 
-/// Compact toggle button for sidebar mode switching.
-fn compact_mode_pill(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
-    let b = egui::Button::new(RichText::new(label).font(head(13.0)).color(if selected { ON_ACCENT } else { TEXT }))
-        .fill(if selected { ACCENT } else { CARD_HI })
-        .stroke(Stroke::new(1.0, if selected { ACCENT } else { BORDER }))
+/// A choice of two in the sidebar's foot.
+fn compact_mode_pill(ui: &mut egui::Ui, label: &str, selected: bool, width: f32) -> egui::Response {
+    let b = egui::Button::new(RichText::new(label).font(head(13.0)).color(if selected { TEXT } else { MUTED }))
+        .fill(if selected { CARD_HI } else { Color32::TRANSPARENT })
+        .stroke(Stroke::new(1.0, if selected { Color32::from_rgb(0x41, 0x30, 0x5C) } else { BORDER }))
         .corner_radius(CornerRadius::same(7))
-        .min_size(Vec2::new(ui.available_width(), 28.0));
+        .min_size(Vec2::new(width, 28.0));
     ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -2828,7 +3190,7 @@ fn show_launcher(up: bool) {
     }
     const SW_MINIMIZE: i32 = 6;
     const SW_RESTORE: i32 = 9;
-    let title: Vec<u16> = "Neon Riptide VI".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = APP_TITLE.encode_utf16().chain([0]).collect();
     // SAFETY: a NUL-terminated title; the handle is used at once.
     unsafe {
         let window = FindWindowW(std::ptr::null(), title.as_ptr());
@@ -2855,7 +3217,7 @@ pub fn f1_arrived() {
         fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
         fn IsIconic(window: *mut std::ffi::c_void) -> i32;
     }
-    let title: Vec<u16> = "Neon Riptide VI".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = APP_TITLE.encode_utf16().chain([0]).collect();
     // SAFETY: a NUL-terminated title; the handle is used at once.
     let minimized = unsafe {
         let window = FindWindowW(std::ptr::null(), title.as_ptr());
@@ -2932,4 +3294,16 @@ fn profile_card(ui: &mut egui::Ui, title: &str, blurb: &str, selected: bool) -> 
         .response
         .interact(egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_names_are_shortened() {
+        assert_eq!(short_gpu("NVIDIA GeForce RTX 3060"), "RTX 3060");
+        assert_eq!(short_gpu("AMD Radeon RX 6600"), "RX 6600");
+        assert_eq!(short_gpu(""), "—");
+    }
 }

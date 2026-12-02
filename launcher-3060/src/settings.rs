@@ -345,6 +345,12 @@ pub struct Settings {
     pub simple_mode: bool,
     /// UI language (`Auto` detects the Windows system display language).
     pub language: Language,
+    /// Live FPS & telemetry HUD overlay (`VICTORY_PANEL=1`, F4 to toggle).
+    pub show_hud: bool,
+    /// Skip tree & foliage draws for extra FPS (`VICTORY_NO_TREES=1`).
+    pub no_trees: bool,
+    /// Close the launcher automatically once the game starts.
+    pub close_on_launch: bool,
 }
 
 impl Default for Settings {
@@ -418,12 +424,27 @@ impl Default for Settings {
             low_volumetric: false,
             simple_mode: true,
             language: Language::Auto,
+            show_hud: true,
+            no_trees: false,
+            close_on_launch: true,
         };
         s.apply_profile(Profile::ThisPc, 6);
         // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
         s.layer = Layer::Ours;
         s
     }
+}
+
+/// Writes to a temporary file beside `path`, then renames it over: a crash
+/// midway leaves the old file whole instead of a half-written one.
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 pub fn default_cache_dir() -> String {
@@ -483,7 +504,7 @@ const NOT_OF_SHADERS: &[&str] = &[
     "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_FRAMEGEN", "VICTORY_FSR_DIR", "VICTORY_PRELOAD_DLLS", "VICTORY_FSR_PATH", "VICTORY_NATIVE_1440P", "VICTORY_ASYNC_SUBMIT", "VICTORY_LAUNCHER_KEYS", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB",
     "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND",
     "VICTORY_RIPE_BLOCKS", "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_DISPLAY",
-    "VICTORY_CONTROLS_FILE", "VICTORY_CACHE_DIR", "VICTORY_CAPTION", "VICTORY_TEXTURE_STAGE_MB", "VICTORY_PROFILE",
+    "VICTORY_CONTROLS_FILE", "VICTORY_CACHE_DIR", "VICTORY_CAPTION", "VICTORY_TEXTURE_STAGE_MB", "VICTORY_PROFILE", "VICTORY_PANEL", "VICTORY_NO_TREES",
 ];
 
 /// Whether switch `k` leaves shader translations as they are.
@@ -926,6 +947,16 @@ impl Settings {
             if self.low_volumetric {
                 set("VICTORY_LOW_VOLUMETRIC", "1");
             }
+            if self.show_hud {
+                set("VICTORY_PANEL", "1");
+            }
+            if self.no_trees {
+                set("VICTORY_NO_TREES", "1");
+                set("VICTORY_TREE_QUALITY", "0");
+                set("VICTORY_TREE_TESS", "0");
+                set("VICTORY_FOLIAGE_TIER", "0");
+                set("VICTORY_GRASS_SHADOWS", "0");
+            }
         }
         for item in self.extra_env.split([';', '\n']) {
             if let Some((k, v)) = item.trim().split_once('=')
@@ -1029,7 +1060,7 @@ impl Settings {
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let s = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, s)
+        write_atomic(path, s.as_bytes())
     }
 
     /// Paths written on another PC (another user name, another drive) that
@@ -1305,6 +1336,7 @@ impl SavedProfile {
         // Keep UI preferences intact when switching profiles.
         s.simple_mode = current.simple_mode;
         s.language = current.language;
+        s.close_on_launch = current.close_on_launch;
         // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
         s.layer = Layer::Ours;
         s
@@ -1317,7 +1349,7 @@ pub fn load_profiles(path: &Path) -> Vec<SavedProfile> {
 
 pub fn save_profiles(path: &Path, profiles: &[SavedProfile]) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(profiles).map_err(std::io::Error::other)?;
-    std::fs::write(path, text)
+    write_atomic(path, text.as_bytes())
 }
 
 impl Settings {
@@ -1424,6 +1456,7 @@ mod ui_preference_tests {
         let s: Settings = serde_json::from_str("{}").unwrap();
         assert!(s.simple_mode);
         assert_eq!(s.language, Language::Auto);
+        assert!(s.close_on_launch);
     }
 
     #[test]
@@ -1442,6 +1475,25 @@ mod ui_preference_tests {
         assert!(loaded.simple_mode);
         assert_eq!(loaded.language, Language::De);
         assert_eq!(loaded.texture_stage_mb, 192);
+    }
+
+    #[test]
+    fn hud_toggle_controls_victory_panel_without_retranslating_shaders() {
+        let mut s = Settings::default();
+        assert!(s.show_hud);
+        assert!(not_of_shaders("VICTORY_PANEL"));
+        assert!(s.env().iter().any(|(k, v)| k == "VICTORY_PANEL" && v == "1"));
+        s.show_hud = false;
+        assert!(!s.env().iter().any(|(k, _)| k == "VICTORY_PANEL"));
+    }
+
+    #[test]
+    fn no_trees_emits_skip_env_without_retranslating_shaders() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.no_trees = true;
+        assert!(not_of_shaders("VICTORY_NO_TREES"));
+        assert!(s.env().iter().any(|(k, v)| k == "VICTORY_NO_TREES" && v == "1"));
     }
 }
 

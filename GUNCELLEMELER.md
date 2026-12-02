@@ -1,5 +1,15 @@
 # Güncellemeler
 
+## v4.2 · Neon Riptide VI · 2 Aralık 2026
+
+### Launcher (`launcher-3060` · yeni tasarım, GTA VI renkleri)
+- **Yeni düzen (VILauncher tarzı):** Solda koyu yan menü (logo, profil listesi ya da ayar bölümleri, görünüm ve dil), sağ üstte **ANA SAYFA · AYARLAR · GÜNLÜK** sekmeleri. Alt çubuk kalktı; OYNA ana sayfada, diğer sayfalarda üst satırda.
+- **Ana sayfa:** Tam ekran gün batımı plaj görseli, saydam *VI Neon Riptide* logosu, gün batımı geçişli OYNA düğmesi, yanında ⋮ menüsü (shader derle, pipeline ısıt, önbellek klasörü, günlük). Altında konsol, büyütücü, kare üretimi ve ekran kartı özeti.
+- **GTA VI renk şeması:** Derin alacakaranlık moru zemin, VI logosunun altın → turuncu → pembe → mor geçişi. Seçili sekme gün batımı çizgisiyle, seçili ayar bölümü pembe çubukla gösterilir.
+- **Ayar sayfaları:** Kutusuz gruplar, "başlık + açıklama solda, kontrol sağda" satırları, sade düğmeler ve anahtarlar. Yeni uygulama ikonu.
+- **Sağlamlık:** Ayar ve profil dosyaları önce geçici dosyaya yazılıp yerine taşınıyor (yarıda kalan yazma dosyayı bozmuyor). Pencere başlığı tek sabitte (F1 menüsü onu arıyor).
+- **Daha önce eklenip depoya girmemiş olanlar:** Oyun açılınca launcher'ı kapatma (oyun ayrık başlatılır, çıktısı kayda yazılır), FPS göstergesi anahtarı (`VICTORY_PANEL`, F4), ağaç/bitki atlama (`VICTORY_NO_TREES`).
+
 ## v4.1 · Neon Riptide VI · 2 December 2026
 
 ### Launcher (`launcher-3060` · Simple Mode & Multi-Language UI)

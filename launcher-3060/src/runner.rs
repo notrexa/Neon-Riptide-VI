@@ -66,6 +66,35 @@ pub fn spawn(
     Ok(child)
 }
 
+/// Spawns `emulator` detached from any pipes, sending stdout/stderr directly to `log_file`
+/// (or NUL if unavailable) so closing the launcher never breaks the game's output handles.
+pub fn spawn_detached(
+    emulator: &Path,
+    args: &[String],
+    env: &[(String, String)],
+    log_file: Option<std::fs::File>,
+) -> std::io::Result<Child> {
+    let mut cmd = Command::new(emulator);
+    let (stdout, stderr) = match log_file {
+        Some(f) => {
+            let err = f.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null());
+            (Stdio::from(f), err)
+        }
+        None => (Stdio::null(), Stdio::null()),
+    };
+    cmd.args(args)
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .creation_flags(CREATE_NO_WINDOW);
+    if let Some(dir) = emulator.parent() {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn()
+}
+
 fn pump(
     r: impl Read + Send + 'static,
     stream: Stream,
