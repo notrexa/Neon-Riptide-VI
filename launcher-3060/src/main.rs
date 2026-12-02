@@ -62,7 +62,7 @@ const SIDEBAR: f32 = 264.0;
 const LOG_MAX: usize = 5000;
 
 /// The launcher window's title: also how Windows calls find it (F1 menu).
-const APP_TITLE: &str = "Neon Riptide VI";
+const APP_TITLE: &str = "VI Riptide";
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -177,8 +177,8 @@ struct Running {
 
 struct App {
     s: Settings,
-    /// The Neon Riptide VI banner over the top strip, once loaded.
-    banner: Option<egui::TextureHandle>,
+    /// The logo and the backdrop are loaded (once).
+    art_loaded: bool,
     /// The project's updates from GitHub (home page).
     news: news::Shared,
     saved: Settings,
@@ -302,7 +302,7 @@ impl App {
         }
         App {
             saved: s.clone(),
-            banner: None,
+            art_loaded: false,
             news: news_shared,
             s,
             settings_path,
@@ -694,7 +694,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
 
-        self.ensure_banner(&ctx);
+        self.ensure_art(&ctx);
         egui::Panel::left("nav")
             .resizable(false)
             .exact_size(SIDEBAR)
@@ -914,20 +914,19 @@ impl App {
         changed
     }
 
-    /// The banner (3:1, its sunset is the home page's art) and the see-through
-    /// wordmark as textures, once.
-    fn ensure_banner(&mut self, ctx: &egui::Context) {
-        if self.banner.is_some() {
+    /// The see-through wordmark and the beach at dusk as textures, once.
+    fn ensure_art(&mut self, ctx: &egui::Context) {
+        if self.art_loaded {
             return;
         }
+        self.art_loaded = true;
         let load = |name: &str, bytes: &[u8]| {
             let img = eframe::icon_data::from_png_bytes(bytes).ok()?;
             let image = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
             Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
         };
-        self.banner = load("banner", include_bytes!("../assets/banner-neon-riptide.png"));
-        self.logo = load("logo", include_bytes!("../assets/logo-neon-riptide.png"));
-        self.backdrop = load("backdrop", include_bytes!("../assets/bg-gta6.png"));
+        self.logo = load("logo", include_bytes!("../assets/logo-riptide.png"));
+        self.backdrop = load("backdrop", include_bytes!("../assets/bg-riptide.png"));
     }
 
     /// The run's state: its colour and words.
@@ -1093,7 +1092,7 @@ impl App {
                     ui.label(RichText::new(t.mode_label.to_uppercase()).font(head(11.0)).color(FAINT));
                     if playing {
                         ui.add_space(14.0);
-                        if neon_button(ui, t.game_menu_btn, CYAN, ui.available_width()).clicked() {
+                        if quiet_button(ui, t.game_menu_btn, CYAN, ui.available_width()).clicked() {
                             self.menu_open = true;
                         }
                     }
@@ -1187,7 +1186,7 @@ impl App {
         }
     }
 
-    /// The home page's ground: the banner's sunset at the right, fading into
+    /// The home page's ground: the beach at dusk at the right, fading into
     /// black toward the text at the left and the page's foot.
     fn hero_backdrop(&self, ui: &egui::Ui, full: egui::Rect) {
         let p = ui.painter_at(full);
@@ -1212,7 +1211,7 @@ impl App {
         vgradient(&p, foot, &[(0.0, clear), (1.0, HERO_BG)]);
     }
 
-    /// The banner's wordmark (its left part), `width` wide.
+    /// The wordmark, `width` wide.
     fn hero_logo(&self, ui: &mut egui::Ui, width: f32) {
         let aspect = self.logo.as_ref().map_or(3.0, |t| t.aspect_ratio());
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, width / aspect), egui::Sense::hover());
@@ -1398,20 +1397,20 @@ impl App {
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let asking = self.confirm_delete == Some(i);
-                            if neon_button(ui, if asking { t.confirm_delete } else { t.delete }, ERR, if asking { 140.0 } else { 70.0 }).clicked() {
+                            if quiet_button(ui, if asking { t.confirm_delete } else { t.delete }, ERR, if asking { 140.0 } else { 70.0 }).clicked() {
                                 if asking {
                                     delete = Some(i);
                                 } else {
                                     self.confirm_delete = Some(i);
                                 }
                             }
-                            if neon_button(ui, t.overwrite, SUNSET, 140.0)
+                            if quiet_button(ui, t.overwrite, SUNSET, 140.0)
                                 .on_hover_text(t.overwrite)
                                 .clicked()
                             {
                                 overwrite = Some(i);
                             }
-                            if neon_button(ui, t.load, CYAN, 90.0).clicked() {
+                            if quiet_button(ui, t.load, CYAN, 90.0).clicked() {
                                 load = Some(i);
                             }
                         });
@@ -1446,7 +1445,7 @@ impl App {
                 let w = ui.available_width() - 130.0;
                 ui.add_sized([w, 34.0], egui::TextEdit::singleline(&mut self.profile_name).hint_text(t.profile_name_hint));
                 let name = self.profile_name.trim().to_string();
-                if ui.add_enabled(!name.is_empty(), neon(t.save, GOOD, 120.0)).clicked() {
+                if ui.add_enabled(!name.is_empty(), quiet(t.save, GOOD, 120.0)).clicked() {
                     let p = SavedProfile::new(&name, &self.s);
                     match self.profiles.iter().position(|q| q.name.eq_ignore_ascii_case(&name)) {
                         Some(at) => self.profiles[at] = p,
@@ -1519,7 +1518,7 @@ impl App {
                 }
                 news::News::Failed(why) => {
                     note(ui, WARN, why);
-                    refresh |= ui.add(neon(t.retry, CYAN, 150.0)).clicked();
+                    refresh |= ui.add(quiet(t.retry, CYAN, 150.0)).clicked();
                 }
                 news::News::Ready { notes, commits } => {
                     ui.columns(2, |cols| {
@@ -1557,7 +1556,7 @@ impl App {
                         ui.label(RichText::new("·").color(MUTED));
                         ui.hyperlink_to(RichText::new(t.github_repo).color(CYAN), news::repo_url());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            refresh |= ui.add(neon(t.refresh, CYAN, 110.0)).clicked();
+                            refresh |= ui.add(quiet(t.refresh, CYAN, 110.0)).clicked();
                         });
                     });
                 }
@@ -1623,7 +1622,7 @@ impl App {
                                 self.s.apply_profile(p, threads);
                                 self.s.active_saved.clear();
                             }
-                        } else if neon_button(ui, t.open_profiles, CYAN, 150.0).clicked() {
+                        } else if quiet_button(ui, t.open_profiles, CYAN, 150.0).clicked() {
                             self.tab = Tab::Profiles;
                         }
                     });
@@ -2407,7 +2406,7 @@ impl App {
         // As large as the screen allows (1180x900 at most), above the taskbar;
         // the body scrolls where it is still too small.
         let size = Vec2::new((monitor.x - 80.0).min(1180.0), (monitor.y - 120.0).min(900.0));
-        let banner = self.banner.clone();
+        let (backdrop, logo) = (self.backdrop.clone(), self.logo.clone());
         let id = egui::ViewportId::from_hash_of("victory-game-menu");
         let win_title = format!("{APP_TITLE} · Game Menu");
         let builder = egui::ViewportBuilder::default()
@@ -2445,14 +2444,24 @@ impl App {
                     let band_h = (full.width() * 0.17).clamp(140.0, 200.0);
                     let band = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), band_h));
                     let p = ui.painter_at(band);
-                    if let Some(tex) = &banner {
-                        // The Neon Riptide VI banner, its middle band, as over the launcher.
-                        p.rect_filled(band, CornerRadius::ZERO, Color32::BLACK);
-                        let part = (band.height() / (band.width() / 3.0)).min(1.0);
-                        let (v0, v1) = ((0.515 - part / 2.0).max(0.0), (0.515 + part / 2.0).min(1.0));
+                    if let Some(tex) = &backdrop {
+                        // The home page's beach: a band through its sun and
+                        // skyline, its dark left under the logo.
+                        let part = (band.height() / (band.width() / tex.aspect_ratio())).min(1.0);
+                        let (v0, v1) = ((0.55 - part / 2.0).max(0.0), (0.55 + part / 2.0).min(1.0));
                         p.image(tex.id(), band, egui::Rect::from_min_max(egui::pos2(0.0, v0), egui::pos2(1.0, v1)), Color32::WHITE);
+                        let fade = egui::Rect::from_min_max(band.min, egui::pos2(band.left() + band.width() * 0.5, band.bottom()));
+                        hgradient(&p, fade, BG.gamma_multiply(0.85), Color32::TRANSPARENT);
+                        if let Some(logo) = &logo {
+                            let h = band.height() * 0.62;
+                            let r = egui::Rect::from_min_size(
+                                egui::pos2(band.left() + 22.0, band.center().y - h / 2.0),
+                                Vec2::new(h * logo.aspect_ratio(), h),
+                            );
+                            p.image(logo.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                        }
                         let line = egui::Rect::from_min_max(egui::pos2(band.left(), band.bottom() - 2.0), band.right_bottom());
-                        hgradient(&p, line, ACCENT, CYAN);
+                        hgradient(&p, line, SUNSET, ACCENT);
                     } else {
                         sunset(&p, band);
                     }
@@ -2510,10 +2519,10 @@ impl App {
                             }
                             ui.add_space(8.0);
                             let col = if restart_needed { SUNSET } else { CYAN };
-                            if ui.add_enabled(playing, neon(t.restart_game, col, 190.0)).clicked() {
+                            if ui.add_enabled(playing, quiet(t.restart_game, col, 190.0)).clicked() {
                                 restart = true;
                             }
-                            if ui.add_enabled(playing, neon(t.quit_game, ERR, 170.0)).clicked() {
+                            if ui.add_enabled(playing, quiet(t.quit_game, ERR, 170.0)).clicked() {
                                 quit = true;
                             }
                         });
@@ -2563,15 +2572,14 @@ fn tracked_galley(p: &egui::Painter, text: &str, font: FontId, color: Color32, s
     p.layout_job(job)
 }
 
-/// "Neon" and "VI" bold, "Riptide" in pink script between them, from the
-/// baseline's left end `at`.
+/// "VI" bold, "Riptide" in pink script after it, from the baseline's left
+/// end `at` (when the logo picture is missing).
 fn wordmark(p: &egui::Painter, at: egui::Pos2) {
     let mut x = at.x;
     // (Segoe Script stands taller over its baseline: set lower to sit on it.)
     for (text, font, col, drop) in [
-        ("Neon", display(23.0), TEXT, 0.0),
+        ("VI", display(23.0), TEXT, 0.0),
         (" Riptide", script(23.0), ACCENT, 6.0),
-        (" VI", display(23.0), TEXT, 0.0),
     ] {
         let r = p.text(egui::pos2(x, at.y + drop), egui::Align2::LEFT_BOTTOM, text, font, col);
         x = r.right();
@@ -2779,7 +2787,7 @@ fn play_button(ui: &mut egui::Ui, label: &str, enabled: bool, (from, _to): (Colo
 }
 
 /// A secondary button: a dark fill, red words for the dangerous ones.
-fn neon(label: &str, col: Color32, width: f32) -> egui::Button<'static> {
+fn quiet(label: &str, col: Color32, width: f32) -> egui::Button<'static> {
     let text = if col == ERR { ERR } else { TEXT };
     egui::Button::new(RichText::new(label).font(head(14.0)).color(text))
         .fill(CARD_HI)
@@ -2788,8 +2796,8 @@ fn neon(label: &str, col: Color32, width: f32) -> egui::Button<'static> {
         .min_size(Vec2::new(width, 36.0))
 }
 
-fn neon_button(ui: &mut egui::Ui, label: &str, col: Color32, width: f32) -> egui::Response {
-    ui.add(neon(label, col, width)).on_hover_cursor(egui::CursorIcon::PointingHand)
+fn quiet_button(ui: &mut egui::Ui, label: &str, col: Color32, width: f32) -> egui::Response {
+    ui.add(quiet(label, col, width)).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn kv(ui: &mut egui::Ui, k: &str, v: &str) {
@@ -2937,7 +2945,7 @@ fn hgradient(p: &egui::Painter, rect: egui::Rect, from: Color32, to: Color32) {
     p.add(egui::Shape::mesh(m));
 }
 
-/// The sunset over the sea: sky, a striped sun, a neon grid on the water,
+/// The sunset over the sea: sky, a striped sun, a glowing grid on the water,
 /// palms.
 fn sunset(p: &egui::Painter, rect: egui::Rect) {
     let horizon = rect.top() + rect.height() * 0.72;

@@ -1,23 +1,37 @@
 # Güncellemeler
 
-## v4.2 · Neon Riptide VI · 2 Aralık 2026
+[English](CHANGELOG.md) · **Türkçe**
+
+## v4.3 · VI Riptide · 2 Aralık 2026
+
+### Yeni ad: VI Riptide
+- Proje artık **VI Riptide**. Launcher penceresi, F1 oyun menüsü, belgeler ve görseller yeni adı taşıyor; launcher exe'si `VIRiptide.exe`.
+- **Yeni logo:** altın → turuncu → pembe → mor "VI", içinde palmiye, altında camgöbeği dalga, yanında pembe "Riptide". Yan menünün başında ve ana sayfada.
+- **Yeni ana sayfa görseli:** gün batımında plaj, palmiyeler ve sahil şeridi. F1 menüsünün üst şeridinde de aynı görsel ve logo.
+- Eski banner ve logolar depodan kaldırıldı; görseller `docs/vi-riptide/` altında.
+
+### Depo
+- **README İngilizce ve Türkçe:** [README.md](README.md) · [README.tr.md](README.tr.md), en üstte dil seçimi.
+- **Güncellemeler iki dilde:** İngilizce [CHANGELOG.md](CHANGELOG.md), Türkçe bu dosya.
+
+## v4.2 · VI Riptide · 2 Aralık 2026
 
 ### Launcher (`launcher-3060` · yeni tasarım, GTA VI renkleri)
 - **Yeni düzen (VILauncher tarzı):** Solda koyu yan menü (logo, profil listesi ya da ayar bölümleri, görünüm ve dil), sağ üstte **ANA SAYFA · AYARLAR · GÜNLÜK** sekmeleri. Alt çubuk kalktı; OYNA ana sayfada, diğer sayfalarda üst satırda.
-- **Ana sayfa:** Tam ekran gün batımı plaj görseli, saydam *VI Neon Riptide* logosu, gün batımı geçişli OYNA düğmesi, yanında ⋮ menüsü (shader derle, pipeline ısıt, önbellek klasörü, günlük). Altında konsol, büyütücü, kare üretimi ve ekran kartı özeti.
+- **Ana sayfa:** Tam ekran gün batımı plaj görseli, saydam logo, gün batımı geçişli OYNA düğmesi, yanında ⋮ menüsü (shader derle, pipeline ısıt, önbellek klasörü, günlük). Altında konsol, büyütücü, kare üretimi ve ekran kartı özeti.
 - **GTA VI renk şeması:** Derin alacakaranlık moru zemin, VI logosunun altın → turuncu → pembe → mor geçişi. Seçili sekme gün batımı çizgisiyle, seçili ayar bölümü pembe çubukla gösterilir.
 - **Ayar sayfaları:** Kutusuz gruplar, "başlık + açıklama solda, kontrol sağda" satırları, sade düğmeler ve anahtarlar. Yeni uygulama ikonu.
 - **Sağlamlık:** Ayar ve profil dosyaları önce geçici dosyaya yazılıp yerine taşınıyor (yarıda kalan yazma dosyayı bozmuyor). Pencere başlığı tek sabitte (F1 menüsü onu arıyor).
 - **Daha önce eklenip depoya girmemiş olanlar:** Oyun açılınca launcher'ı kapatma (oyun ayrık başlatılır, çıktısı kayda yazılır), FPS göstergesi anahtarı (`VICTORY_PANEL`, F4), ağaç/bitki atlama (`VICTORY_NO_TREES`).
 
-## v4.1 · Neon Riptide VI · 2 December 2026
+## v4.1 · VI Riptide · 2 December 2026
 
 ### Launcher (`launcher-3060` · Simple Mode & Multi-Language UI)
 - **Simple Mode (enabled by default):** Reduced visual clutter on startup with 3 focused tabs (**Home**, **Graphics**, **Controls**), a compact 1-click profile selector on Home, a 3-button **View Distance / Quality preset** (*Stock / Balanced / High FPS*) in Graphics, and hidden low-level `VICTORY_*` details/secondary cache buttons. Switch between **Simple** and **Advanced** anytime from the sidebar.
 - **11-Language Interface & Auto-Detection (`i18n.rs`):** Automatically detects the Windows UI language via `GetUserDefaultUILanguage()` (`Auto`) and supports manual switching between **Türkçe, English, Español, Português, Deutsch, Français, Italiano, Polski, Русский, 简体中文, and 日本語**, including automatic Windows CJK font fallback loading for Chinese and Japanese.
 - **Full Localization & Shortcuts:** Translated the sidebar, Home, Graphics, Controls, Profiles, Tools/Log headers, bottom action bar, and the `F1` in-game overlay menu, and surfaced `F1` + `F3` Driving WASD hints cleanly.
 
-## v4.0 · Neon Riptide VI · 2 Aralık 2026
+## v4.0 · VI Riptide · 2 Aralık 2026
 
 ### Katman (`foxhound` + Leila + Hydra yamaları)
 - **Çökme ve kararlılık:** `draw.rs` içindeki `quiet_budget` `clamp(min > max)` paniği giderildi; 16 GB RAM'de ani doku sıçramasına yol açan `VICTORY_TEXTURE_CATCHUP=1` Hız paketinden çıkarıldı.
@@ -33,14 +47,14 @@
 - GTA PC tuş haritası, Türkçe karaktersiz `Streamline` yolu, `Borderless` + 2X FG + küçük doku paketleri (`32 MB`, `6 ms`) profili ayarlandı; `low_volumetric` beyaz kare bloklara yol açtığı için kapalı bırakıldı.
 - Ayrıntılı özet ve ölçümler: [GELISME-BELGESI.md](GELISME-BELGESI.md).
 
-## v3.0 · Neon Riptide VI · 30 Kasım 2026
+## v3.0 · VI Riptide · 30 Kasım 2026
 
-İlk derlenmiş sürüm: **Releases** sayfasında hazır `NeonRiptideVI.exe` (launcher) ve `victory.exe` (katman) var. Aşağıda v2'den bu yana gelen her şeyin özeti.
+İlk derlenmiş sürüm: **Releases** sayfasında hazır launcher exe'si ve `victory.exe` (katman) var. Aşağıda v2'den bu yana gelen her şeyin özeti.
 
 ### Bu sürümde yeni
 - **F1 oyun menüsü yeniden düzenlendi:**
   - Ekrana göre büyüyor (en fazla 1180x900); sığmazsa kayıyor.
-  - Üstünde Neon Riptide VI banner'ı var.
+  - Üstünde VI Riptide banner'ı var.
   - Sağdaki "Görüntü" kartı genişledi; mod ve kat seçenekleri artık taşmıyor, alttaki düğmeler kesilmiyor.
   - Seçenek düğmelerinin yazıları ("Performans" gibi) artık iki satıra bölünmüyor.
 - **OptiScaler / DLSS Enabler yalnızca oyuna:** `version.dll` olarak dururken launcher'ın içine de yükleniyordu; F1 menüsü açılınca launcher'ı kapatıyordu. Artık `winhttp.dll` adıyla duruyor: DLSS Enabler'ın kabul ettiği bir ad (psapi, version, winhttp, winmm, dbghelp, dxgi), launcher'ın hiç yüklemediği ve oyunun açılışta kendisinin yüklediği bir ad. Katman onu ayrıca kendisi de yüklüyor (`VICTORY_PRELOAD_DLLS`); önce OptiScaler, sonra MFG Unlocker. (`OptiScaler.dll` adıyla DLSS Enabler "Proxy has an incompatible file name" diyip açılmıyordu.)
@@ -53,7 +67,7 @@
   - Küçük gönderimleri birleştirme, CPU yığını.
   - Modları yalnızca oyuna yükleme.
 - **Launcher:**
-  - Yeni ad ve logo (Neon Riptide VI), banner'lı üst şerit.
+  - Yeni ad ve logo (VI Riptide), banner'lı üst şerit.
   - Ana sayfada GitHub güncellemeleri, Profiller sekmesi, katman seçimi (bizimki / VIctory-NVIDIA / ikisi bir arada).
   - FSR / DLSS modları ve kare üretimi seçimi; foxhound ayarları.
   - 4 GB kart profili.
@@ -66,21 +80,21 @@
   - Eski teşhis derlemesi kullanılmıyor.
 
 ### İndirip kurmak
-1. Releases'tan `NeonRiptideVI-v3.0.zip`'i indir ve bir klasöre çıkar.
+1. Releases'tan v3.0 zip'ini indir ve bir klasöre çıkar.
 2. AMD FidelityFX ve Intel XeSS dosyaları zip'te hazır. MFG Unlocker ve OptiScaler `Modlar` klasöründe kapalı; açmak için `BENIOKU.txt`'ye bak.
-3. `NeonRiptideVI.exe`'yi aç ve Ana sayfadan oyun klasörünü (kendi dökümün) seç.
+3. Launcher exe'sini aç ve Ana sayfadan oyun klasörünü (kendi dökümün) seç.
 
 ## v2.4 · Yeni logo ve güncellemeler sayfası · 30 Kasım 2026
 
 ### Launcher
-- **Yeni logo ve simge:** Neon Riptide VI logosu. Mor–pembe "VI", içinde palmiye, altında camgöbeği dalga. Exe, pencere ve görev çubuğu simgesi oldu.
-- **Banner üst şeritte:** launcher'ın üstünde artık Neon Riptide VI banner'ı var. Pencere genişledikçe şerit de büyüyor.
+- **Yeni logo ve simge:** mor–pembe "VI", içinde palmiye, altında camgöbeği dalga. Exe, pencere ve görev çubuğu simgesi oldu.
+- **Banner üst şeritte:** launcher'ın üstünde artık VI Riptide banner'ı var. Pencere genişledikçe şerit de büyüyor.
 - **Ana sayfada güncellemeler:** Ana sayfanın en üstünde bir "Güncellemeler" paneli var. Bu depodaki en yeni sürüm notunu ve son değişiklikleri GitHub'dan çekip gösteriyor. Ayrıca "Yenile" düğmesi, "Tüm güncellemeler" ve "GitHub deposu" bağlantıları var. Windows'un kendi curl'üyle çalışıyor; hesap ya da kişisel veri gönderilmiyor.
 - **Düzeltme:** sol menüdeki bilgi satırları artık son menü öğesinin üstüne binmiyor.
 
-## v2.3 · Neon Riptide VI · 30 Kasım 2026
+## v2.3 · VI Riptide · 30 Kasım 2026
 
-Proje yeni adıyla: **Neon Riptide VI** (eski adı VIctory Launcher 3060). Launcher penceresi, başlık ve oyun menüsü yeni adı taşıyor.
+Proje yeni adıyla: **VI Riptide** (eski adı VIctory Launcher 3060). Launcher penceresi, başlık ve oyun menüsü yeni adı taşıyor.
 
 ### Katman
 - **Modlar yalnızca oyuna yükleniyor (`VICTORY_PRELOAD_DLLS`):** MFG Unlocker gibi `winmm.dll` / `version.dll` adlı modlar launcher'ın içine de yükleniyor ve onu çökertiyordu. Mod düz bir adla duruyor, katman onu oyunun içinde kendisi yüklüyor.
@@ -172,9 +186,9 @@ Proje yeni adıyla: **Neon Riptide VI** (eski adı VIctory Launcher 3060). Launc
 
 ### Launcher (`launcher-3060/`)
 - **Yeni tasarım:**
-  - 80'ler Miami gecesi teması: gün batımı, çizgili güneş, palmiyeler, neon ızgara; Bahnschrift başlıklar.
+  - 80'ler Miami gecesi teması: gün batımı, çizgili güneş, palmiyeler, parlayan ızgara; Bahnschrift başlıklar.
   - Sayfalar: Ana sayfa, Grafik, Performans, Kontroller, Yeni altyapı, Araçlar ve günlük.
-  - Eğik, renk geçişli OYNA düğmesi; neon anahtarlar.
+  - Eğik, renk geçişli OYNA düğmesi; parlayan anahtarlar.
 - **Yeni altyapı sayfası:**
   - FSR kare üretimi anahtarı. AMD dosyaları yoksa uyarır.
   - foxhound modu ve bu katmanın getirdikleri.

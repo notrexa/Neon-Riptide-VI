@@ -56,7 +56,7 @@ pub fn fetch(into: Shared, done: impl Fn() + Send + 'static) {
 
 fn get(url: &str) -> Result<String, String> {
     let out = std::process::Command::new("curl.exe")
-        .args(["-s", "-f", "-L", "--max-time", "10", "-H", "User-Agent: NeonRiptideVI-launcher", url])
+        .args(["-s", "-f", "-L", "--max-time", "10", "-H", "User-Agent: VIRiptide-launcher", url])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("curl.exe çalışmadı: {e}"))?;

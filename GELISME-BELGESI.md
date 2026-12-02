@@ -1,7 +1,7 @@
-# Neon Riptide VI (v4.0) — Gelişme Belgesi
+# VI Riptide (v4) — Gelişme Belgesi
 
 > **Son güncelleme:** 2 Aralık 2026  
-> **Depo:** `notrexa/Neon-Riptide-VI` (dal `v4`)  
+> **Depo:** GitHub, dal `v4` · [README](README.tr.md)  
 > **Lisans:** GNU General Public License v3.0 (or later)
 
 Bu belge, GTA VI Xbox Series (v1.0.2.1, TitleId `7952987A`) sürümünü düşük ve orta seviye bir PC'de akıcı ve kararlı oynatmak için yapılan tüm uyumluluk katmanı, motor yaması, launcher ve profil çalışmalarını özetler.
@@ -70,7 +70,7 @@ Taban: `readmet3xt-lab/foxhound` (`0.2.0-pre.4`, GPL-3.0). Üzerine eklenen tüm
 
 ---
 
-## 4. Launcher (`NeonRiptideVI`), Kontroller ve Profil Gelişmeleri
+## 4. Launcher (`VIRiptide`), Kontroller ve Profil Gelişmeleri
 
 - **Tek temiz katman:** `VIctory-NVIDIA` / `İkisi bir arada` katman seçenekleri ve `foxhound`'da karşılığı olmayan ölü env değişkenleri kaldırıldı (eski ayar/profil dosyaları otomatik olarak `Ours` / `foxhound` katmanına düşer; 13/13 test geçti).
 - **Grafik sayfası:** Hydra LOD, küçük nesne eleme, araç LOD kaydırma, gölge haritası boyutu (`1536` / `1280` / `1024` / `768`) ve düşük hacimsel sis anahtarları eklendi.

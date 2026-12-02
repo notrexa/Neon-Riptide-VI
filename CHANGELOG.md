@@ -1,0 +1,81 @@
+# Changelog
+
+**English** · [Türkçe](GUNCELLEMELER.md)
+
+## v4.3 · VI Riptide · 2 December 2026
+
+### New name: VI Riptide
+- The project is now **VI Riptide**. The launcher window, the F1 in-game menu, the docs and the pictures carry the new name; the launcher exe is `VIRiptide.exe`.
+- **New logo:** a gold → orange → pink → violet "VI" with a palm and a cyan wave, and a pink "Riptide". At the top of the sidebar and on the home page.
+- **New home art:** a beach at dusk with palms and a lit shoreline. The F1 menu's top strip shows the same art and logo.
+- Old banners and logos removed from the repo; pictures now live in `docs/vi-riptide/`.
+
+### Repository
+- **README in English and Turkish:** [README.md](README.md) · [README.tr.md](README.tr.md), with a language switch at the top.
+- **Changelog in both languages:** this file in English, [GUNCELLEMELER.md](GUNCELLEMELER.md) in Turkish.
+
+## v4.2 · 2 December 2026
+
+### Launcher redesign in GTA VI colours
+- **New layout (after VILauncher):** a dark sidebar with the logo, the profile list or the settings' sections, view mode and language; page links at the top right (**Home · Settings · Log**). The bottom bar is gone: Play is on the home page and in the top row of the other pages.
+- **Home:** full-page art, a sunset-gradient Play button with a ⋮ menu (compile shaders, warm pipelines, cache folder, log), and a summary of console, upscaler, frame generation and GPU.
+- **GTA VI palette:** a deep violet ground and the VI logo's gold, orange, pink and violet. The current page is underlined in the sunset; the current settings section has a pink bar.
+- **Settings pages:** titled groups of rows, name and hint at the left, control at the right. New app icon.
+- **Robustness:** settings and profiles are written to a temporary file and moved over, so an interrupted write never breaks them. The window title is a single constant (the F1 menu looks for it).
+- Also brought in: close the launcher when the game starts, the FPS panel switch (`VICTORY_PANEL`, F4), skipping trees (`VICTORY_NO_TREES`).
+
+## v4.1 · 2 December 2026
+
+### Launcher: Simple Mode and 11 languages
+- **Simple Mode (default):** three pages (Home, Graphics, Controls), one-click profile choice on Home, a three-step view distance / quality preset. Advanced Mode shows everything.
+- **11 languages with automatic detection** of the Windows display language; Chinese and Japanese load Windows' CJK fonts.
+- The sidebar, pages, F1 menu and hints are translated.
+
+## v4.0 · 2 December 2026
+
+### Compatibility layer (foxhound + Leila + Hydra patches)
+- **Stability:** fixed the `quiet_budget` `clamp(min > max)` panic; texture catch-up removed from the perf pack (it ran 16 GB machines out of memory).
+- **16 Leila patches (GPL-3.0):** paired `wave64` emulation, open-water fix with a VRAM budget gate, giving memory back to Windows on tight RAM, a primed pipeline library, neutral grey for textures still loading, faster write-watch and refresh checks, floor / mirror / NaN picture fixes.
+- **`VICTORY_UNIFIED_BACK`:** GPU writes the CPU never reads are not copied back (21.2 MB → 0.6 MB per frame).
+- **`watch.rs` fast path:** single-pass query, atomic fast path, binary search.
+- **Hydra engine patches (GPL-3.0):** byte-checked LOD, culling, vehicle LOD, shadow, foliage and stream-pool overrides.
+- **F3 driving mode:** `W` throttle, `S` brake / reverse, `Space` handbrake.
+
+### Launcher and presets
+- Legacy VIctory-NVIDIA layer options removed (old settings move to the foxhound layer).
+- Hydra LOD / shadow / fog controls on the Graphics page; a warning when `MFGUnlocker.dll` and `winhttp.dll` are both present.
+- GTA PC key layout, borderless + 2X frame generation + small texture packets preset.
+
+## v3.0 · 30 November 2026
+
+First built release (launcher and `victory.exe` on the Releases page).
+- **F1 menu:** grows with the screen (up to 1180×900) and scrolls when it does not fit; option labels no longer wrap.
+- **OptiScaler / DLSS Enabler only in the game:** kept as `winhttp.dll`, which the game loads and the launcher never does (as `version.dll` it closed the launcher when the F1 menu opened).
+
+## v2.4 · 30 November 2026
+- New logo and icon; the banner over the launcher.
+- **Updates on the home page:** the newest changelog section and the latest commits, fetched from GitHub with Windows' own curl (no account, no personal data).
+
+## v2.3 · 30 November 2026
+- New name for the project (formerly VIctory Launcher 3060).
+- **Mods only in the game (`VICTORY_PRELOAD_DLLS`):** mods are no longer loaded into the launcher.
+- **Coalesced uploads (`VICTORY_UM_COALESCE_KB`)** and a pageable **CPU heap** for card copies (`VICTORY_CARD_CPU_HEAP`).
+- **Profiles page:** ready presets and your own saved ones (`profiller.json`).
+- Shaders are translated once before play when the layer or a shader-related setting changed.
+
+## v2.2 · 29 November 2026
+- **Series S FSR is Quality only** (other modes ended the game).
+- The F1 menu also opens when the launcher is minimized.
+- Shader fixes from VIctory-NVIDIA (`s_min` / `s_max`, constant tables, faces drawing fully).
+- GPU step limit 12288 → 65536 (removes 18–24 ms hitches in busy streets).
+- New "4 GB GPU" preset; reflection estimate and water light switches (both off by default).
+- [SISTEM.md](SISTEM.md): how the system works (Turkish).
+
+## v2.1 · 28 November 2026
+- **Upscaler choice** (the title's own, FSR, DLSS), **mode** (Native to Ultra Performance) and **frame generation** (off, FSR, DLSS).
+- foxhound's settings in the launcher: window mode, frame rate, Series X native 1440p, VRAM limit, process priority, diagnostics build.
+
+## v2 · 28 November 2026
+- **New base:** foxhound 0.2.0-pre.4 instead of cool_fox (soft views, cheaper descriptor sync, live controls file, shader and pipeline tools). Our v1 fixes carried over (game watchdog off, waiting out out-of-memory, small adaptive texture packets, fast loading in menus).
+- **FSR Frame Generation (experimental)** with the AMD FidelityFX SDK.
+- New launcher design and the **F1 in-game menu**.
