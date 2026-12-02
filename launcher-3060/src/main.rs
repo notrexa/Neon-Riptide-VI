@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod hw;
+mod i18n;
 mod news;
 mod runner;
 mod settings;
@@ -10,6 +11,7 @@ use eframe::egui::{
     Margin, RichText, Stroke, Vec2,
 };
 use hw::Hardware;
+use i18n::{Language, Strings};
 use runner::{Line, Stream, Task};
 use settings::{Console, Display, FrameGen, FrameRate, Profile, RebarWindows, SavedProfile, Settings, UpscaleMode, Upscaler};
 use std::collections::VecDeque;
@@ -56,29 +58,58 @@ enum Tab {
 
 impl Tab {
     const ALL: [Tab; 7] = [Tab::Home, Tab::Profiles, Tab::Graphics, Tab::Performance, Tab::Controls, Tab::New, Tab::Log];
+    const SIMPLE: [Tab; 3] = [Tab::Home, Tab::Graphics, Tab::Controls];
 
-    fn label(self) -> &'static str {
+    fn label(self, t: &Strings) -> &'static str {
         match self {
-            Tab::Home => "Ana sayfa",
-            Tab::Profiles => "Profiller",
-            Tab::Graphics => "Grafik",
-            Tab::Performance => "Performans",
-            Tab::Controls => "Kontroller",
-            Tab::New => "Yeni altyapı",
-            Tab::Log => "Araçlar ve günlük",
+            Tab::Home => t.tab_home,
+            Tab::Profiles => t.tab_profiles,
+            Tab::Graphics => t.tab_graphics,
+            Tab::Performance => t.tab_performance,
+            Tab::Controls => t.tab_controls,
+            Tab::New => t.tab_new,
+            Tab::Log => t.tab_log,
         }
     }
 
-    fn blurb(self) -> &'static str {
+    fn blurb(self, t: &Strings) -> &'static str {
         match self {
-            Tab::Home => "Oyun ve donanım",
-            Tab::Profiles => "Hazır ve kayıtlı ayarlar",
-            Tab::Graphics => "Çözünürlük ve ışık",
-            Tab::Performance => "İşlemci, doku, bellek",
-            Tab::Controls => "Klavye, fare, F1 menüsü",
-            Tab::New => "FSR kare üretimi, foxhound",
-            Tab::Log => "Hazırlık araçları, kayıt",
+            Tab::Home => t.tab_home_blurb,
+            Tab::Profiles => t.tab_profiles_blurb,
+            Tab::Graphics => t.tab_graphics_blurb,
+            Tab::Performance => t.tab_performance_blurb,
+            Tab::Controls => t.tab_controls_blurb,
+            Tab::New => t.tab_new_blurb,
+            Tab::Log => t.tab_log_blurb,
         }
+    }
+}
+
+fn task_label(task: Task, t: &Strings) -> &'static str {
+    match task {
+        Task::Play => t.task_play,
+        Task::Shaders => t.task_shaders,
+        Task::Warm => t.task_warm,
+    }
+}
+
+fn mode_title(m: UpscaleMode, t: &Strings) -> &'static str {
+    match m {
+        UpscaleMode::Native => t.mode_native,
+        UpscaleMode::Quality => t.mode_quality,
+        UpscaleMode::Balanced => t.mode_balanced,
+        UpscaleMode::Performance => t.mode_perf,
+        UpscaleMode::UltraPerformance => t.mode_ultra,
+    }
+}
+
+fn profile_title(p: Profile, t: &Strings) -> &'static str {
+    match p {
+        Profile::ThisPc => t.profile_this_pc,
+        Profile::Rtx4060 => t.profile_rtx4060,
+        Profile::Vram4 => t.profile_vram4,
+        Profile::Pareto => t.profile_pareto,
+        Profile::Custom => t.profile_custom,
     }
 }
 
@@ -124,6 +155,7 @@ struct App {
     profiles: Vec<SavedProfile>,
     profile_name: String,
     confirm_delete: Option<usize>,
+    cjk_fonts_loaded: bool,
 }
 
 fn main() -> eframe::Result {
@@ -147,7 +179,6 @@ fn main() -> eframe::Result {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        setup_style(&cc.egui_ctx);
         let launcher_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|p| p.to_path_buf()))
@@ -168,6 +199,15 @@ impl App {
         if s.fix_paths(&launcher_dir) {
             let _ = s.save(&settings_path);
         }
+        let cjk = s.language.is_cjk();
+        setup_style(&cc.egui_ctx, cjk);
+        let t = i18n::strings(s.language);
+        let init_tab = std::env::var("VICTORY_LAUNCHER_TAB")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .and_then(|i| Tab::ALL.get(i).copied())
+            .filter(|tab| !s.simple_mode || Tab::SIMPLE.contains(tab))
+            .unwrap_or(Tab::Home);
 
         let hw = Arc::new(Mutex::new(None));
         {
@@ -207,7 +247,7 @@ impl App {
             launcher_dir,
             hw,
             // (VICTORY_LAUNCHER_TAB=<n>: open on page n, to look at it.)
-            tab: std::env::var("VICTORY_LAUNCHER_TAB").ok().and_then(|v| v.parse::<usize>().ok()).and_then(|i| Tab::ALL.get(i).copied()).unwrap_or(Tab::Home),
+            tab: init_tab,
             log: VecDeque::new(),
             tx,
             rx,
@@ -223,7 +263,15 @@ impl App {
             profiles,
             profile_name: String::new(),
             confirm_delete: None,
-            status: "Hazır".into(),
+            status: t.ready.into(),
+            cjk_fonts_loaded: cjk,
+        }
+    }
+
+    fn sync_fonts(&mut self, ctx: &egui::Context) {
+        if self.s.language.is_cjk() && !self.cjk_fonts_loaded {
+            apply_fonts(ctx, true);
+            self.cjk_fonts_loaded = true;
         }
     }
 
@@ -256,15 +304,16 @@ impl App {
     }
 
     fn problems(&self) -> Vec<String> {
+        let t = i18n::strings(self.s.language);
         let mut p = Vec::new();
         let emu = self.s.emulator(&self.launcher_dir);
         if !emu.exists() {
-            p.push(format!("VIctory bulunamadı: {}", emu.display()));
+            p.push(format!("{}: {}", t.prob_no_victory, emu.display()));
         }
         if self.s.game_dir.trim().is_empty() {
-            p.push("Oyun klasörü seçilmedi.".into());
+            p.push(t.prob_no_game_dir.into());
         } else if !self.s.game_exe().exists() {
-            p.push("Seçilen klasörde game_scarlett_master.exe yok.".into());
+            p.push(t.prob_no_game_exe.into());
         }
         p
     }
@@ -335,13 +384,16 @@ impl App {
             return;
         }
         let problems = self.problems();
+        let t = i18n::strings(self.s.language);
         // Shaders/warm only need the emulator and the game dir too.
         if !problems.is_empty() {
             for p in problems {
                 self.push(Stream::Launcher, format!("✖ {p}"));
             }
-            self.tab = Tab::Log;
-            self.status = "Başlatılamadı".into();
+            if !self.s.simple_mode {
+                self.tab = Tab::Log;
+            }
+            self.status = t.start_failed.into();
             return;
         }
         if self.s != self.saved {
@@ -418,10 +470,11 @@ impl App {
         let log = self.base_dir().join("son-calistirma.log");
         let _ = std::fs::rename(&log, self.base_dir().join("onceki-calistirma.log"));
         self.logfile = std::fs::File::create(log).ok();
+        let t = i18n::strings(self.s.language);
         self.push(Stream::Launcher, "────────────────────────────────────────");
         self.push(
             Stream::Launcher,
-            format!("▶ {} başlıyor: {} {}", task.label(), emu.display(), args.join(" ")),
+            format!("▶ {} başlıyor: {} {}", task_label(task, t), emu.display(), args.join(" ")),
         );
         for (k, v) in &env {
             self.push(Stream::Launcher, format!("  {k}={v}"));
@@ -437,29 +490,32 @@ impl App {
                     child,
                     started: std::time::Instant::now(),
                 });
-                self.status = format!("{} çalışıyor", task.label());
+                self.status = format!("{} {}", task_label(task, t), t.running_suffix);
                 if task == Task::Play {
                     self.at_launch = Some(self.s.clone());
                 }
-                if task != Task::Play {
+                if task != Task::Play && !self.s.simple_mode {
                     self.tab = Tab::Log;
                 }
             }
             Err(e) => {
-                self.push(Stream::Launcher, format!("✖ Başlatılamadı: {e}"));
-                self.status = "Başlatılamadı".into();
-                self.tab = Tab::Log;
+                self.push(Stream::Launcher, format!("✖ {}: {e}", t.start_failed));
+                self.status = t.start_failed.into();
+                if !self.s.simple_mode {
+                    self.tab = Tab::Log;
+                }
             }
         }
     }
 
     fn stop(&mut self) {
+        let t = i18n::strings(self.s.language);
         let task = self.running.as_mut().map(|r| {
             let _ = r.child.kill();
             r.task
         });
         if let Some(task) = task {
-            self.push(Stream::Launcher, format!("■ {} durduruldu", task.label()));
+            self.push(Stream::Launcher, format!("■ {} durduruldu", task_label(task, t)));
         }
     }
 
@@ -495,21 +551,23 @@ impl App {
                     return;
                 }
             }
+            let t = i18n::strings(self.s.language);
+            let tl = task_label(task, t);
             let secs = took.as_secs();
             let msg = match code {
-                Some(0) => format!("✔ {} bitti ({}:{:02})", task.label(), secs / 60, secs % 60),
+                Some(0) => format!("✔ {tl} ({}:{:02})", secs / 60, secs % 60),
                 Some(c) => {
                     let hex = c as u32;
                     let why = match hex {
-                        0xC000_0005 => " — erişim ihlali (çökme)",
-                        0xC000_0409 => " — yığın taşması / hızlı sonlandırma",
-                        0xC000_00FD => " — yığın taşması",
-                        0xC000_0017 | 0xC000_009A => " — bellek yetersiz",
+                        0xC000_0005 => " — access violation (crash)",
+                        0xC000_0409 => " — stack buffer / fastfail",
+                        0xC000_00FD => " — stack overflow",
+                        0xC000_0017 | 0xC000_009A => " — out of memory",
                         _ => "",
                     };
-                    format!("✖ {} kapandı: kod 0x{hex:08X}{why}", task.label())
+                    format!("✖ {tl}: 0x{hex:08X}{why}")
                 }
-                None => format!("■ {} sonlandı", task.label()),
+                None => format!("■ {tl}"),
             };
             self.status = msg.clone();
             self.push(Stream::Launcher, msg);
@@ -620,6 +678,8 @@ fn without_live(s: &Settings, like: &Settings) -> Settings {
     a.above_normal_priority = like.above_normal_priority;
     a.high_priority = like.high_priority;
     a.profile = like.profile;
+    a.simple_mode = like.simple_mode;
+    a.language = like.language;
     a
 }
 
@@ -639,8 +699,9 @@ impl App {
     }
 
     /// Upscaling (the title's own, FSR, DLSS) with its mode, and frame
-    /// generation (FSR, DLSS); `compact` for the in-game menu.
+    /// generation (FSR, DLSS); `compact` for Simple Mode and the in-game menu.
     fn upscale_ui(&mut self, ui: &mut egui::Ui, compact: bool) -> bool {
+        let t = i18n::strings(self.s.language);
         let mut changed = false;
         let s = &mut self.s;
         let label = |ui: &mut egui::Ui, title: &str, hint: &str| {
@@ -651,11 +712,11 @@ impl App {
         };
         label(
             ui,
-            "Büyütücü",
-            "Sahneyi küçük çizip çıkış boyutuna büyüten. FSR: oyunun kendi FidelityFX'i, seçilen modda (VICTORY_FSR_PATH). DLSS: NVIDIA, Streamline klasörüyle (Series S'te de).",
+            t.upscaler_label,
+            "Sahneyi küçük çizip çıkış boyutuna büyüten. FSR: oyunun kendi FidelityFX'i (VICTORY_FSR_PATH). DLSS: NVIDIA, Streamline klasörüyle.",
         );
         ui.horizontal_wrapped(|ui| {
-            changed |= segmented(ui, &mut s.upscaler, Upscaler::Own, "Oyunun kendi");
+            changed |= segmented(ui, &mut s.upscaler, Upscaler::Own, t.upscaler_own);
             changed |= segmented(ui, &mut s.upscaler, Upscaler::Fsr, "FSR");
             changed |= segmented(ui, &mut s.upscaler, Upscaler::Dlss, "DLSS");
         });
@@ -672,7 +733,7 @@ impl App {
                     .and_then(|(w, h)| Some([w.trim().parse().ok()?, h.trim().parse().ok()?]))
                     .unwrap_or([3840.0, 2160.0])
             };
-            label(ui, "Mod", "Sahnenin çıkışa oranı. Küçük sahne ekran kartına az iş, ama bu PC'de darboğaz çoğunlukla işlemci.");
+            label(ui, t.mode_field_label, "Sahnenin çıkışa oranı.");
             // Series S: the title's FSR4 takes only Quality (other sizes end
             // the game); its modes are shown, not offered.
             let fixed = s.effective_mode() != s.upscale_mode || (s.console == Console::SeriesS && s.upscaler != Upscaler::Dlss);
@@ -682,14 +743,14 @@ impl App {
                     let ok = !fixed || m == UpscaleMode::Quality;
                     ui.add_enabled_ui(ok, |ui| {
                         if fixed {
-                            segmented(ui, &mut shown, m, m.title());
+                            segmented(ui, &mut shown, m, mode_title(m, t));
                         } else {
-                            changed |= segmented(ui, &mut s.upscale_mode, m, m.title());
+                            changed |= segmented(ui, &mut s.upscale_mode, m, mode_title(m, t));
                         }
                     });
                 }
             });
-            if fixed {
+            if fixed && !compact {
                 note(
                     ui,
                     WARN,
@@ -701,7 +762,7 @@ impl App {
                 ui,
                 CYAN,
                 &format!(
-                    "Sahne {}x{} → çıkış {}x{} (%{:.0})",
+                    "{}x{} -> {}x{} ({:.0}%)",
                     (out[0] * k).round(),
                     (out[1] * k).round(),
                     out[0],
@@ -713,16 +774,16 @@ impl App {
         }
         label(
             ui,
-            "Kare üretimi",
-            "Her iki gerçek karenin arasına bir kare: ekrandaki FPS yaklaşık iki katı, tepki süresi aynı. FSR her kartta (RTX 3060 dahil); DLSS, DLSS büyütücüyle; RTX 30'da MFG Unlocker ile.",
+            t.framegen_label,
+            "Her gerçek karenin arasına yapay kare ekler. RTX 30'da 2X üstü için MFG Unlocker gerekir.",
         );
         ui.horizontal_wrapped(|ui| {
-            changed |= segmented(ui, &mut s.framegen, FrameGen::Off, "Kapalı");
+            changed |= segmented(ui, &mut s.framegen, FrameGen::Off, t.off);
             changed |= segmented(ui, &mut s.framegen, FrameGen::Fsr, "FSR");
             changed |= segmented(ui, &mut s.framegen, FrameGen::Dlss, "DLSS");
         });
         if s.framegen == FrameGen::Dlss {
-            label(ui, "Kaç kat", "DLSS kare üretiminin ekrana verdiği kat: 2X = her gerçek kareye 1 ara kare, 6X = 5 ara kare. 2X üstü çoklu kare üretimi (MFG); RTX 30'da MFG Unlocker gerekir.");
+            label(ui, t.multiplier_label, "2X = 1 ara kare, 6X = 5 ara kare (MFG).");
             ui.horizontal_wrapped(|ui| {
                 for x in 2..=6u32 {
                     changed |= segmented(ui, &mut s.framegen_x, x, &format!("{x}X"));
@@ -731,48 +792,49 @@ impl App {
         }
         // What does not go together, and what is missing.
         if !s.foxhound && (s.upscaler != Upscaler::Own || s.framegen != FrameGen::Off) {
-            note(ui, WARN, "Bunlar yalnızca foxhound katmanında çalışır (Yeni altyapı).");
+            note(ui, WARN, "foxhound required.");
         }
-        if s.fidelityfx_path() && s.console == Console::SeriesS {
+        if !compact && s.fidelityfx_path() && s.console == Console::SeriesS {
             note(ui, MUTED, "Series S: çıkış 1920x1080 FSR4 yoluna sabitlenir.");
         }
-        if s.upscaler == Upscaler::Dlss && s.console == Console::SeriesS {
+        if !compact && s.upscaler == Upscaler::Dlss && s.console == Console::SeriesS {
             note(ui, MUTED, "Series S: oyunun FSR4'ü kabul ettiği boyutta kalır, büyütmeyi DLSS yapar; çıkış 1920x1080.");
         }
         if s.framegen == FrameGen::Dlss && s.upscaler != Upscaler::Dlss {
-            note(ui, ERR, "DLSS kare üretimi DLSS büyütücüyle birlikte çalışır.");
+            note(ui, ERR, "DLSS Frame Gen requires DLSS upscaler.");
         }
         if s.framegen == FrameGen::Fsr && s.upscaler == Upscaler::Dlss {
-            note(ui, WARN, "FSR kare üretimiyle DLSS büyütücü kullanılmaz; oyunun FSR'ı çalışır.");
+            note(ui, WARN, "FSR Frame Gen uses FSR upscaler.");
         }
         if s.framegen == FrameGen::Fsr {
             let dir = s.emulator(&self.launcher_dir).parent().map(|d| d.join("fsr"));
             match dir {
                 Some(d) if d.join("amd_fidelityfx_loader_dx12.dll").exists() => {
                     if !compact {
-                        note(ui, GOOD, "AMD FidelityFX dosyaları hazır (fsr klasörü).");
+                        note(ui, GOOD, "AMD FidelityFX DLL ready (fsr/).");
                     }
                 }
-                _ => note(ui, ERR, "fsr klasöründe amd_fidelityfx_loader_dx12.dll yok: kare üretimi açılmaz."),
+                _ => note(ui, ERR, "fsr/amd_fidelityfx_loader_dx12.dll missing."),
             }
         }
-        if (s.upscaler == Upscaler::Dlss || s.framegen == FrameGen::Dlss) && !compact {
+        let streamline_ok = Path::new(s.streamline_dir.trim()).join("sl.interposer.dll").exists();
+        if (s.upscaler == Upscaler::Dlss || s.framegen == FrameGen::Dlss) && (!compact || !streamline_ok) {
             ui.add_space(4.0);
-            ui.label(RichText::new("NVIDIA Streamline klasörü (bin\\x64)").color(TEXT));
+            ui.label(RichText::new(t.streamline_label).color(TEXT));
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 72.0;
                 changed |= ui
                     .add_sized([w, 32.0], egui::TextEdit::singleline(&mut s.streamline_dir).hint_text("…\\streamline-sdk\\bin\\x64"))
                     .changed();
-                if ui.add_sized([64.0, 32.0], egui::Button::new("Seç…")).clicked()
-                    && let Some(d) = rfd::FileDialog::new().set_title("Streamline SDK'nın bin\\x64 klasörü").pick_folder()
+                if ui.add_sized([64.0, 32.0], egui::Button::new(t.browse)).clicked()
+                    && let Some(d) = rfd::FileDialog::new().set_title(t.streamline_label).pick_folder()
                 {
                     s.streamline_dir = d.display().to_string();
                     changed = true;
                 }
             });
             if !Path::new(s.streamline_dir.trim()).join("sl.interposer.dll").exists() {
-                note(ui, WARN, "Bu klasörde sl.interposer.dll yok. Streamline'ı NVIDIA'nın sitesinden kendin indirmelisin (lisansı dağıtıma izin vermiyor).");
+                note(ui, WARN, t.streamline_missing);
             }
         }
         changed
@@ -820,10 +882,11 @@ impl App {
             head(20.0),
             CYAN,
         );
+        let t = i18n::strings(self.s.language);
         p.text(
             egui::pos2(at.x + w + 14.0, at.y + 36.0),
             egui::Align2::LEFT_TOP,
-            "Xbox Series uyumluluk katmanı · düşük sistemde akıcı oyun",
+            t.subtitle,
             FontId::proportional(13.5),
             Color32::from_rgb(0xF0, 0xDD, 0xFF),
         );
@@ -832,9 +895,10 @@ impl App {
 
     /// The run's state, as a chip at the top right of the strip.
     fn status_chip(&self, p: &egui::Painter, rect: egui::Rect) {
+        let t = i18n::strings(self.s.language);
         let (col, text) = if let Some(r) = &self.running {
-            (GOOD, format!("{} çalışıyor", r.task.label()))
-        } else if self.status.starts_with('✖') || self.status.starts_with("Başlatılamadı") {
+            (GOOD, format!("{} {}", task_label(r.task, t), t.running_suffix))
+        } else if self.status.starts_with('✖') || self.status == t.start_failed {
             (ERR, self.status.clone())
         } else {
             (MUTED, self.status.clone())
@@ -851,43 +915,95 @@ impl App {
     }
 
     fn nav(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("MENÜ").font(head(12.0)).color(MUTED));
+        let t = i18n::strings(self.s.language);
+        if self.s.simple_mode && !Tab::SIMPLE.contains(&self.tab) {
+            self.tab = Tab::Home;
+        }
+        ui.label(RichText::new(t.menu_title).font(head(12.0)).color(MUTED));
         ui.add_space(8.0);
-        for tab in Tab::ALL {
+        let tabs: &[Tab] = if self.s.simple_mode { &Tab::SIMPLE } else { &Tab::ALL };
+        for &tab in tabs {
             let label = if tab == Tab::Log && !self.log.is_empty() {
-                format!("{} ({})", tab.label(), self.log.len())
+                format!("{} ({})", tab.label(t), self.log.len())
             } else {
-                tab.label().to_string()
+                tab.label(t).to_string()
             };
-            nav_item(ui, &mut self.tab, tab, &label, tab.blurb());
+            nav_item(ui, &mut self.tab, tab, &label, tab.blurb(t));
             ui.add_space(4.0);
         }
+
+        // View mode + Language picker (always reachable without clutter).
+        ui.add_space(10.0);
+        ui.separator();
+        ui.add_space(8.0);
+        ui.label(RichText::new(t.mode_label).font(head(11.5)).color(MUTED));
+        ui.add_space(4.0);
+        ui.columns(2, |cols| {
+            let simple = self.s.simple_mode;
+            if compact_mode_pill(&mut cols[0], t.simple_mode, simple).clicked() {
+                self.s.simple_mode = true;
+                if !Tab::SIMPLE.contains(&self.tab) {
+                    self.tab = Tab::Home;
+                }
+            }
+            if compact_mode_pill(&mut cols[1], t.advanced_mode, !simple).clicked() {
+                self.s.simple_mode = false;
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(RichText::new(t.language_label).font(head(11.5)).color(MUTED));
+        ui.add_space(4.0);
+        let resolved = self.s.language.resolve();
+        let prev_lang = self.s.language;
+        egui::ComboBox::from_id_salt("ui_language")
+            .width(ui.available_width())
+            .selected_text(self.s.language.picker_label(resolved))
+            .show_ui(ui, |ui| {
+                for lang in Language::ALL {
+                    ui.selectable_value(&mut self.s.language, lang, lang.picker_label(resolved));
+                }
+            });
+        if self.s.language != prev_lang {
+            self.sync_fonts(ui.ctx());
+            if self.running.is_none() && self.status == t.ready {
+                self.status = i18n::strings(self.s.language).ready.into();
+            }
+        }
+
         // (Only where there is room below the items: on a short window it stayed
         // drawn over the last item.)
         let playing = self.running.as_ref().is_some_and(|r| r.task == Task::Play);
-        if ui.available_height() < if playing { 100.0 } else { 44.0 } {
+        if ui.available_height() < if playing { 92.0 } else { 40.0 } {
             return;
         }
+        let t = i18n::strings(self.s.language);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             if self.running.as_ref().is_some_and(|r| r.task == Task::Play) {
-                if neon_button(ui, "Oyun menüsü (F1)", CYAN, 208.0).clicked() {
+                if neon_button(ui, t.game_menu_btn, CYAN, 208.0).clicked() {
                     self.menu_open = true;
                 }
                 ui.add_space(6.0);
             }
-            let profile = self.s.profile.title();
-            ui.label(RichText::new(format!("Profil: {profile}")).size(12.5).color(MUTED));
-            ui.label(
-                RichText::new(if self.s.foxhound { "Katman: foxhound + yamalar" } else { "Katman: cool_fox" })
-                    .size(12.5)
-                    .color(MUTED),
-            );
+            let profile = if self.s.active_saved.is_empty() {
+                profile_title(self.s.profile, t)
+            } else {
+                self.s.active_saved.as_str()
+            };
+            ui.label(RichText::new(format!("{}: {profile}", t.profile_prefix)).size(12.0).color(MUTED));
+            if !self.s.simple_mode {
+                ui.label(
+                    RichText::new(format!("{}: {}", t.layer_prefix, if self.s.foxhound { "foxhound" } else { "cool_fox" }))
+                        .size(12.0)
+                        .color(MUTED),
+                );
+            }
         });
     }
 
     fn center(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::strings(self.s.language);
         let tab = self.tab;
-        page_title(ui, tab.label(), tab.blurb());
+        page_title(ui, tab.label(t), tab.blurb(t));
         if tab == Tab::Log {
             self.tools_ui(ui);
             ui.add_space(10.0);
@@ -909,15 +1025,16 @@ impl App {
     /// delete), saving the current settings under a name, and the settings
     /// that matter most, changeable here.
     fn profiles_page(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::strings(self.s.language);
         let threads = self.threads();
         // Ready profiles.
-        ui.label(RichText::new("HAZIR PROFİLLER").font(head(14.0)).color(CYAN));
+        ui.label(RichText::new(t.ready_profiles).font(head(14.0)).color(CYAN));
         ui.add_space(6.0);
         ui.columns(4, |cols| {
             for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto].into_iter().enumerate() {
                 let ui = &mut cols[i];
                 let selected = self.s.profile == p;
-                let r = profile_card(ui, p.title(), p.blurb(), selected);
+                let r = profile_card(ui, profile_title(p, t), p.blurb(), selected);
                 if r.clicked() {
                     self.s.apply_profile(p, threads);
                     self.s.active_saved.clear();
@@ -927,12 +1044,12 @@ impl App {
         ui.add_space(16.0);
 
         // Saved profiles.
-        ui.label(RichText::new("KAYITLI PROFİLLERİM").font(head(14.0)).color(CYAN));
+        ui.label(RichText::new(t.saved_profiles).font(head(14.0)).color(CYAN));
         ui.add_space(6.0);
         let path = self.profiles_path();
         let mut changed_list = false;
         if self.profiles.is_empty() {
-            note(ui, MUTED, "Henüz kayıtlı profil yok. Ayarları yapıp aşağıdan bir adla kaydet.");
+            note(ui, MUTED, t.no_saved_profiles);
         }
         let mut load: Option<usize> = None;
         let mut overwrite: Option<usize> = None;
@@ -952,27 +1069,27 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(&p.name).font(head(17.0)).color(if active { ACCENT } else { TEXT }));
                                 if active {
-                                    badge_chip(ui, "KULLANILIYOR", ACCENT);
+                                    badge_chip(ui, t.in_use, ACCENT);
                                 }
                             });
                             ui.add(egui::Label::new(RichText::new(p.settings.summary()).size(12.5).color(MUTED)).wrap());
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let asking = self.confirm_delete == Some(i);
-                            if neon_button(ui, if asking { "Emin misin? Sil" } else { "Sil" }, ERR, if asking { 140.0 } else { 70.0 }).clicked() {
+                            if neon_button(ui, if asking { t.confirm_delete } else { t.delete }, ERR, if asking { 140.0 } else { 70.0 }).clicked() {
                                 if asking {
                                     delete = Some(i);
                                 } else {
                                     self.confirm_delete = Some(i);
                                 }
                             }
-                            if neon_button(ui, "Üzerine kaydet", SUNSET, 140.0)
-                                .on_hover_text("Bu profili şu anki ayarlarla değiştirir.")
+                            if neon_button(ui, t.overwrite, SUNSET, 140.0)
+                                .on_hover_text(t.overwrite)
                                 .clicked()
                             {
                                 overwrite = Some(i);
                             }
-                            if neon_button(ui, "Yükle", CYAN, 90.0).clicked() {
+                            if neon_button(ui, t.load, CYAN, 90.0).clicked() {
                                 load = Some(i);
                             }
                         });
@@ -1002,12 +1119,12 @@ impl App {
 
         // Save the current settings.
         ui.add_space(4.0);
-        card(ui, "Şu anki ayarları kaydet", |ui| {
+        card(ui, t.save_current, |ui| {
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 130.0;
-                ui.add_sized([w, 34.0], egui::TextEdit::singleline(&mut self.profile_name).hint_text("Profil adı (ör. Gece, FSR deneme)"));
+                ui.add_sized([w, 34.0], egui::TextEdit::singleline(&mut self.profile_name).hint_text(t.profile_name_hint));
                 let name = self.profile_name.trim().to_string();
-                if ui.add_enabled(!name.is_empty(), neon("Kaydet", GOOD, 120.0)).clicked() {
+                if ui.add_enabled(!name.is_empty(), neon(t.save, GOOD, 120.0)).clicked() {
                     let p = SavedProfile::new(&name, &self.s);
                     match self.profiles.iter().position(|q| q.name.eq_ignore_ascii_case(&name)) {
                         Some(at) => self.profiles[at] = p,
@@ -1027,7 +1144,7 @@ impl App {
 
         // The settings that matter most, here.
         let mut changed = false;
-        section(ui, "Hızlı ayarlar", |ui| {
+        section(ui, t.quick_settings, |ui| {
             row(ui, "Konsol", "Series S daha hafif; bu PC için önerilen.", |ui| {
                 ui.horizontal(|ui| {
                     changed |= segmented(ui, &mut self.s.console, Console::SeriesX, "Series X");
@@ -1067,19 +1184,20 @@ impl App {
     /// The project's updates from GitHub: the newest changelog section and
     /// the latest commits.
     fn updates_ui(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::strings(self.s.language);
         let news = self.news.lock().unwrap().clone();
         let mut refresh = false;
-        feature_card(ui, "GÜNCELLEMELER", "GITHUB", CYAN, |ui| {
+        feature_card(ui, t.updates_title, "GITHUB", CYAN, |ui| {
             match &news {
                 news::News::Loading => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("GitHub'dan alınıyor…").color(MUTED));
+                        ui.label(RichText::new(t.loading_github).color(MUTED));
                     });
                 }
                 news::News::Failed(why) => {
                     note(ui, WARN, why);
-                    refresh |= ui.add(neon("Yeniden dene", CYAN, 150.0)).clicked();
+                    refresh |= ui.add(neon(t.retry, CYAN, 150.0)).clicked();
                 }
                 news::News::Ready { notes, commits } => {
                     ui.columns(2, |cols| {
@@ -1102,7 +1220,7 @@ impl App {
                             note(ui, MUTED, "…");
                         }
                         let ui = &mut r[0];
-                        ui.label(RichText::new("Son değişiklikler").font(head(14.0)).color(CYAN));
+                        ui.label(RichText::new(t.recent_changes).font(head(14.0)).color(CYAN));
                         ui.add_space(4.0);
                         for c in commits {
                             ui.horizontal_wrapped(|ui| {
@@ -1113,11 +1231,11 @@ impl App {
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        ui.hyperlink_to(RichText::new("Tüm güncellemeler").color(CYAN), news::notes_url());
+                        ui.hyperlink_to(RichText::new(t.all_updates).color(CYAN), news::notes_url());
                         ui.label(RichText::new("·").color(MUTED));
-                        ui.hyperlink_to(RichText::new("GitHub deposu").color(CYAN), news::repo_url());
+                        ui.hyperlink_to(RichText::new(t.github_repo).color(CYAN), news::repo_url());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            refresh |= ui.add(neon("Yenile", CYAN, 110.0)).clicked();
+                            refresh |= ui.add(neon(t.refresh, CYAN, 110.0)).clicked();
                         });
                     });
                 }
@@ -1131,8 +1249,13 @@ impl App {
     }
 
     fn home(&mut self, ui: &mut egui::Ui) {
-        self.updates_ui(ui);
-        // The profile in use; profiles are chosen and saved on their own page.
+        let t = i18n::strings(self.s.language);
+        let simple = self.s.simple_mode;
+        if !simple {
+            self.updates_ui(ui);
+        }
+        // The profile in use; Simple Mode offers a clean 1-click switcher,
+        // Advanced Mode opens the dedicated Profiles page.
         egui::Frame::new()
             .fill(CARD)
             .stroke(Stroke::new(1.0, BORDER))
@@ -1140,115 +1263,145 @@ impl App {
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                let name = if self.s.active_saved.is_empty() {
+                    profile_title(self.s.profile, t).to_string()
+                } else {
+                    self.s.active_saved.clone()
+                };
                 ui.horizontal(|ui| {
-                    let name = if self.s.active_saved.is_empty() { self.s.profile.title().to_string() } else { self.s.active_saved.clone() };
-                    ui.label(RichText::new("PROFİL").font(head(14.0)).color(CYAN));
-                    ui.label(RichText::new(name).font(head(18.0)).color(ACCENT));
+                    ui.label(RichText::new(t.profile_card_title).font(head(14.0)).color(CYAN));
+                    ui.label(RichText::new(&name).font(head(18.0)).color(ACCENT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if neon_button(ui, "Profilleri aç", CYAN, 150.0).clicked() {
+                        if simple {
+                            let threads = self.threads();
+                            let mut picked_saved: Option<usize> = None;
+                            let mut picked_preset: Option<Profile> = None;
+                            egui::ComboBox::from_id_salt("simple_profile_picker")
+                                .width(250.0)
+                                .selected_text(name.clone())
+                                .show_ui(ui, |ui| {
+                                    for (i, sp) in self.profiles.iter().enumerate() {
+                                        if ui.selectable_label(self.s.active_saved == sp.name, &sp.name).clicked() {
+                                            picked_saved = Some(i);
+                                        }
+                                    }
+                                    if !self.profiles.is_empty() {
+                                        ui.separator();
+                                    }
+                                    for p in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto] {
+                                        let active = self.s.active_saved.is_empty() && self.s.profile == p;
+                                        if ui.selectable_label(active, profile_title(p, t)).clicked() {
+                                            picked_preset = Some(p);
+                                        }
+                                    }
+                                });
+                            if let Some(i) = picked_saved {
+                                self.s = self.profiles[i].applied_to(&self.s);
+                            } else if let Some(p) = picked_preset {
+                                self.s.apply_profile(p, threads);
+                                self.s.active_saved.clear();
+                            }
+                        } else if neon_button(ui, t.open_profiles, CYAN, 150.0).clicked() {
                             self.tab = Tab::Profiles;
                         }
                     });
                 });
                 note(ui, MUTED, &self.s.summary());
             });
-        ui.add_space(16.0);
+        ui.add_space(14.0);
 
         ui.columns(2, |cols| {
             let (left, right) = cols.split_at_mut(1);
             let ui = &mut left[0];
-            card(ui, "Oyun", |ui| {
-                ui.label(RichText::new("Oyun klasörü (kendi dökümün)").color(MUTED));
+            card(ui, t.game_card_title, |ui| {
+                ui.label(RichText::new(t.game_dir_label).color(MUTED));
                 ui.horizontal(|ui| {
                     let w = ui.available_width() - 72.0;
-                    ui.add_sized([w, 32.0], egui::TextEdit::singleline(&mut self.s.game_dir).hint_text("X:\\Oyunlar\\…"));
-                    if ui.add_sized([64.0, 32.0], egui::Button::new("Seç…")).clicked()
+                    ui.add_sized([w, 32.0], egui::TextEdit::singleline(&mut self.s.game_dir).hint_text("X:\\Games\\…"));
+                    if ui.add_sized([64.0, 32.0], egui::Button::new(t.browse)).clicked()
                         && let Some(d) = rfd::FileDialog::new()
-                            .set_title("game_scarlett_master.exe'nin olduğu klasörü seç")
+                            .set_title(t.game_dir_empty)
                             .pick_folder()
                     {
                         self.s.game_dir = d.display().to_string();
                     }
                 });
                 if self.s.game_dir.trim().is_empty() {
-                    note(ui, MUTED, "game_scarlett_master.exe'nin bulunduğu klasörü seç.");
+                    note(ui, MUTED, t.game_dir_empty);
                 } else if self.s.game_exe().exists() {
-                    note(ui, GOOD, "game_scarlett_master.exe bulundu.");
+                    note(ui, GOOD, t.game_exe_found);
                 } else {
-                    note(ui, ERR, "Bu klasörde game_scarlett_master.exe yok.");
+                    note(ui, ERR, t.game_exe_missing);
                 }
                 ui.add_space(10.0);
-                ui.label(RichText::new("Konsol modeli").color(MUTED));
+                ui.label(RichText::new(t.console_label).color(MUTED));
                 ui.horizontal(|ui| {
                     segmented(ui, &mut self.s.console, Console::SeriesS, "Series S");
                     segmented(ui, &mut self.s.console, Console::SeriesX, "Series X");
                 });
-                note(ui, MUTED, "Series S daha düşük çözünürlük ve daha az bellek ister; zayıf sistemde daha akıcıdır.");
-                ui.add_space(10.0);
-                ui.label(RichText::new("Katman (victory.exe)").color(MUTED));
-                let emu = self.s.emulator(&self.launcher_dir);
-                if emu.exists() {
-                    note(ui, GOOD, &format!("Bulundu: {}", emu.file_name().unwrap_or_default().to_string_lossy()));
-                } else {
-                    note(ui, ERR, "victory.exe bulunamadı.");
+                if !simple {
+                    note(ui, MUTED, t.console_hint);
                 }
-                ui.horizontal(|ui| {
-                    let w = ui.available_width() - 72.0;
-                    ui.add_sized(
-                        [w, 32.0],
-                        egui::TextEdit::singleline(&mut self.s.emulator_path).hint_text("Otomatik (launcher'ın yanı)"),
-                    );
-                    if ui.add_sized([64.0, 32.0], egui::Button::new("Seç…")).clicked()
-                        && let Some(f) = rfd::FileDialog::new().add_filter("exe", &["exe"]).pick_file()
-                    {
-                        self.s.emulator_path = f.display().to_string();
+                let emu = self.s.emulator(&self.launcher_dir);
+                if !simple || !emu.exists() {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(t.layer_label).color(MUTED));
+                    if emu.exists() {
+                        note(ui, GOOD, &format!("{}: {}", t.found_prefix, emu.file_name().unwrap_or_default().to_string_lossy()));
+                    } else {
+                        note(ui, ERR, t.victory_missing);
                     }
-                });
+                    if !simple {
+                        ui.horizontal(|ui| {
+                            let w = ui.available_width() - 72.0;
+                            ui.add_sized(
+                                [w, 32.0],
+                                egui::TextEdit::singleline(&mut self.s.emulator_path).hint_text(t.layer_auto_hint),
+                            );
+                            if ui.add_sized([64.0, 32.0], egui::Button::new(t.browse)).clicked()
+                                && let Some(f) = rfd::FileDialog::new().add_filter("exe", &["exe"]).pick_file()
+                            {
+                                self.s.emulator_path = f.display().to_string();
+                            }
+                        });
+                    }
+                }
             });
             let ui = &mut right[0];
-            card(ui, "Donanım", |ui| {
+            card(ui, t.hardware_title, |ui| {
                 let hw = self.hw.lock().unwrap().clone();
                 match hw {
                     None => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(RichText::new("Algılanıyor…").color(MUTED));
+                            ui.label(RichText::new(t.detecting).color(MUTED));
                         });
                     }
                     Some(h) => {
-                        kv(ui, "İşlemci", &h.cpu);
-                        kv(ui, "Çekirdek", &format!("{} çekirdek / {} iş parçacığı", h.cores, h.threads));
-                        kv(ui, "Ekran kartı", &h.gpu);
-                        kv(ui, "VRAM", &format!("{:.0} GB", h.vram_gb));
-                        kv(ui, "Sürücü", &h.driver);
-                        kv(ui, "RAM", &format!("{:.0} GB · {} MHz", h.ram_gb.round(), h.ram_mhz));
-                        ui.add_space(6.0);
+                        kv(ui, t.hw_cpu, &h.cpu);
+                        kv(ui, t.hw_cores, &format!("{} / {}", h.cores, h.threads));
+                        kv(ui, t.hw_gpu, &h.gpu);
+                        kv(ui, t.hw_vram, &format!("{:.0} GB", h.vram_gb));
+                        if !simple {
+                            kv(ui, t.hw_driver, &h.driver);
+                        }
+                        kv(ui, t.hw_ram, &format!("{:.0} GB · {} MHz", h.ram_gb.round(), h.ram_mhz));
                         if !h.avx2 {
-                            note(ui, ERR, "AVX2 yok: VIctory bu işlemcide çalışmaz.");
+                            ui.add_space(6.0);
+                            note(ui, ERR, t.hw_no_avx2);
                         }
-                        if h.threads > 0 && h.threads <= 8 {
-                            note(
-                                ui,
-                                WARN,
-                                &format!(
-                                    "{} iş parçacığı: darboğaz büyük ihtimalle işlemci. \"Bu PC için\" profili arka plan işçilerini sınırlar.",
-                                    h.threads
-                                ),
-                            );
-                        }
-                        if h.ram_gb > 0.0 && h.ram_gb < 24.0 {
-                            note(ui, WARN, "16 GB RAM sınırda: oynarken tarayıcı ve diğer programları kapat.");
+                        if !simple && h.ram_gb > 0.0 && h.ram_gb < 24.0 {
+                            ui.add_space(4.0);
+                            note(ui, WARN, t.hw_ram_warn);
                         }
                     }
                 }
             });
             ui.add_space(12.0);
-            card(ui, "Oyun içinde", |ui| {
-                note(
-                    ui,
-                    CYAN,
-                    "Oyun açıkken F1'e bas: oyun menüsü oyunun üstünde açılır. Fare ve kamera ayarları anında, diğerleri tek tuşla yeniden başlatınca uygulanır.",
-                );
+            card(ui, t.in_game_title, |ui| {
+                note(ui, CYAN, t.in_game_hint);
+                ui.add_space(4.0);
+                note(ui, TEXT, t.f3_drive_hint);
             });
         });
     }
@@ -1292,16 +1445,17 @@ impl App {
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui, tab: Tab) {
+        let t = i18n::strings(self.s.language);
         let mut changed = false;
         if tab == Tab::Performance {
 
         section(ui, "İşlemci", |ui| {
             row(
                 ui,
-                "İşlem önceliği",
+                t.priority_label,
                 "Windows'un oyuna verdiği öncelik. Oyun açıkken de anında değişir. Bu PC'de normal önerilir; yüksek, masaüstünü yavaşlatabilir.",
                 |ui| {
-                    changed |= priority_picker(ui, &mut self.s);
+                    changed |= priority_picker(ui, &mut self.s, t);
                 },
             );
             changed |= toggle_row(
@@ -1508,60 +1662,133 @@ impl App {
 
         }
         if tab == Tab::Controls {
-        section(ui, "Klavye ve fare", |ui| {
+        section(ui, t.sec_controls, |ui| {
             changed |= toggle_row(
                 ui,
-                "Klavye ve fare",
-                "Kapalıyken klavye ve fare oyuna hiç gitmez, yalnızca gerçek gamepad oynar. Oyun açıkken de anında uygulanır (controls dosyası). F1 menüsü yine çalışır.",
+                t.keyboard_mouse,
+                t.keyboard_mouse_hint,
                 &mut self.s.keyboard,
             );
             changed |= toggle_row(
                 ui,
-                "Fareyle kamera",
-                "Gamepad bağlı değilken fare kamerayı çevirir, sol/sağ tık LT/RT olur. İmleç pencerede tutulur; Alt basılıyken serbest kalır (VICTORY_MOUSE). Klavye her zaman sanal gamepad gibi çalışır.",
+                t.mouse_look,
+                t.mouse_look_hint,
                 &mut self.s.mouse_look,
             );
             if self.s.mouse_look {
-                changed |= slider_row(ui, "Fare hassasiyeti", "Kameranın fareye tepkisi (controls dosyası: sensitivity).", &mut self.s.mouse_sens, 0.25..=4.0);
+                changed |= slider_row(ui, t.mouse_sens, t.mouse_sens_hint, &mut self.s.mouse_sens, 0.25..=4.0);
                 changed |= toggle_row(
                     ui,
-                    "Y eksenini ters çevir",
-                    "Fare yukarı gidince kamera aşağı bakar (controls dosyası: invert_y).",
+                    t.invert_y,
+                    t.invert_y_hint,
                     &mut self.s.invert_y,
                 );
             }
-            note(ui, CYAN, "foxhound katmanında bu ayarlar oyun açıkken de anında uygulanır.");
+            note(ui, CYAN, t.controls_live_note);
         });
-        section(ui, "Oyun içi menü", |ui| {
-            note(
-                ui,
-                TEXT,
-                "Oyun penceresinde F1'e bas: oyun menüsü oyunun üstünde açılır. F1 ya da Esc ile oyuna dönersin. Menüden oyunu yeni ayarlarla yeniden başlatabilir ya da kapatabilirsin.",
-            );
+        section(ui, t.sec_ingame_menu, |ui| {
+            note(ui, TEXT, t.ingame_menu_note);
+            ui.add_space(6.0);
+            ui.label(RichText::new(t.driving_mode_title).strong().color(CYAN));
+            note(ui, MUTED, t.driving_mode_desc);
         });
 
         }
         if tab == Tab::Graphics {
-        section(ui, "Büyütme ve kare üretimi (FSR / DLSS)", |ui| {
+        if self.s.simple_mode {
+            section(ui, t.sec_upscale, |ui| {
+                changed |= self.upscale_ui(ui, true);
+            });
+            section(ui, t.sec_display, |ui| {
+                row(ui, t.window_label, "", |ui| {
+                    ui.horizontal(|ui| {
+                        changed |= segmented(ui, &mut self.s.display, Display::Windowed, t.win_windowed);
+                        changed |= segmented(ui, &mut self.s.display, Display::Borderless, t.win_borderless);
+                        changed |= segmented(ui, &mut self.s.display, Display::Fullscreen, t.win_fullscreen);
+                    });
+                });
+                row(ui, t.framerate_label, "", |ui| {
+                    ui.horizontal(|ui| {
+                        changed |= segmented(ui, &mut self.s.frame_rate, FrameRate::Fps60, "60");
+                        changed |= segmented(ui, &mut self.s.frame_rate, FrameRate::Fps40, "40");
+                        changed |= segmented(ui, &mut self.s.frame_rate, FrameRate::Title, t.fps_title);
+                    });
+                });
+                if !(self.s.fidelityfx_path() && self.s.console == Console::SeriesS) {
+                    row(ui, t.resolution_label, "", |ui| {
+                        let label = if self.s.output.is_empty() { t.res_own.to_string() } else { self.s.output.clone() };
+                        egui::ComboBox::from_id_salt("simple_output")
+                            .selected_text(label)
+                            .show_ui(ui, |ui| {
+                                for (v, l) in [
+                                    ("1280x720", "1280x720"),
+                                    ("1664x936", "1664x936"),
+                                    ("1920x1080", "1920x1080"),
+                                    ("2560x1440", "2560x1440"),
+                                    ("", t.res_own),
+                                ] {
+                                    changed |= ui.selectable_value(&mut self.s.output, v.to_string(), l).changed();
+                                }
+                            });
+                    });
+                }
+                changed |= slider_row(ui, t.ambient_label, t.ambient_hint, &mut self.s.ambient, 0.0..=2.0);
+            });
+            section(ui, t.sec_lod, |ui| {
+                let mut preset: u8 = if self.s.lod_scale < 0.05 && self.s.small_cull < 0.25 {
+                    0
+                } else if self.s.lod_scale <= 0.28 {
+                    2
+                } else {
+                    1
+                };
+                row(ui, t.lod_preset_label, t.lod_preset_hint, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if segmented(ui, &mut preset, 0, t.lod_stock) {
+                            self.s.lod_scale = 0.0;
+                            self.s.small_cull = 0.0;
+                            self.s.vehicle_lod_bias = 0.0;
+                            self.s.low_shadows.clear();
+                            changed = true;
+                        }
+                        if segmented(ui, &mut preset, 1, t.lod_balanced) {
+                            self.s.lod_scale = 0.35;
+                            self.s.small_cull = 2.0;
+                            self.s.vehicle_lod_bias = 0.5;
+                            self.s.low_shadows = "1280".into();
+                            changed = true;
+                        }
+                        if segmented(ui, &mut preset, 2, t.lod_fast) {
+                            self.s.lod_scale = 0.25;
+                            self.s.small_cull = 3.0;
+                            self.s.vehicle_lod_bias = 1.0;
+                            self.s.low_shadows = "1024".into();
+                            changed = true;
+                        }
+                    });
+                });
+            });
+        } else {
+        section(ui, t.sec_upscale, |ui| {
             changed |= self.upscale_ui(ui, false);
         });
-        section(ui, "Ekran ve kare hızı", |ui| {
-            row(ui, "Pencere", "Oyunun penceresi nasıl gösterilsin (VICTORY_DISPLAY). Gerçek özel tam ekran yok.", |ui| {
+        section(ui, t.sec_display, |ui| {
+            row(ui, t.window_label, "Oyunun penceresi nasıl gösterilsin (VICTORY_DISPLAY). Gerçek özel tam ekran yok.", |ui| {
                 ui.horizontal(|ui| {
-                    changed |= segmented(ui, &mut self.s.display, Display::Windowed, "Pencere");
-                    changed |= segmented(ui, &mut self.s.display, Display::Borderless, "Kenarlıksız");
-                    changed |= segmented(ui, &mut self.s.display, Display::Fullscreen, "Tam ekran");
+                    changed |= segmented(ui, &mut self.s.display, Display::Windowed, t.win_windowed);
+                    changed |= segmented(ui, &mut self.s.display, Display::Borderless, t.win_borderless);
+                    changed |= segmented(ui, &mut self.s.display, Display::Fullscreen, t.win_fullscreen);
                 });
             });
             row(
                 ui,
-                "Kare hızı",
+                t.framerate_label,
                 "Oyuna söylenen hız (kendi ayarı 30). Oyun hızlanmaz, yalnızca akıcılaşır; bu PC 30'a ulaşmıyorsa fark etmez (VICTORY_FRAME_INTERVAL_MS).",
                 |ui| {
                     ui.horizontal(|ui| {
                         changed |= segmented(ui, &mut self.s.frame_rate, FrameRate::Fps60, "60");
                         changed |= segmented(ui, &mut self.s.frame_rate, FrameRate::Fps40, "40");
-                        changed |= segmented(ui, &mut self.s.frame_rate, FrameRate::Title, "30 (oyunun)");
+                        changed |= segmented(ui, &mut self.s.frame_rate, FrameRate::Title, t.fps_title);
                     });
                 },
             );
@@ -1574,7 +1801,7 @@ impl App {
                 );
             }
         });
-        section(ui, "Görüntü", |ui| {
+        section(ui, t.sec_picture, |ui| {
             if self.s.fidelityfx_path() && self.s.console == Console::SeriesS {
                 note(ui, SUNSET, "FSR modu ya da FSR kare üretimi açık: Series S'te çıkış 1920x1080 FSR4'e sabitlenir, aşağıdaki çözünürlük ve iç ölçek kullanılmaz.");
             }
@@ -1640,7 +1867,7 @@ impl App {
                 &mut self.s.water_light,
             );
         });
-        section(ui, "Görüş mesafesi ve motor kalitesi (Hydra LOD)", |ui| {
+        section(ui, t.sec_lod_adv, |ui| {
             note(
                 ui,
                 CYAN,
@@ -1707,14 +1934,16 @@ impl App {
                 &mut self.s.low_volumetric,
             );
         });
+        }
 
         }
         self.mark_custom(changed);
     }
 
     fn tools_ui(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::strings(self.s.language);
         let mut changed = false;
-        section(ui, "Araçlar ve günlük", |ui| {
+        section(ui, t.sec_tools, |ui| {
             changed |= toggle_row(
                 ui,
                 "Teşhis derlemesi",
@@ -1766,15 +1995,16 @@ impl App {
     }
 
     fn log_ui(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::strings(self.s.language);
         ui.horizontal(|ui| {
-            if ui.button("Temizle").clicked() {
+            if ui.button(t.clear).clicked() {
                 self.log.clear();
             }
-            if ui.button("Kopyala").clicked() {
+            if ui.button(t.copy).clicked() {
                 let all: Vec<&str> = self.log.iter().map(|l| l.text.as_str()).collect();
                 ui.ctx().copy_text(all.join("\n"));
             }
-            ui.label(RichText::new("Hataları bana göndermek için \"Kopyala\"yı kullan.").color(MUTED));
+            ui.label(RichText::new(t.copy_hint).color(MUTED));
         });
         ui.add_space(6.0);
         egui::Frame::new()
@@ -1784,7 +2014,7 @@ impl App {
             .inner_margin(Margin::same(10))
             .show(ui, |ui| {
                 if self.log.is_empty() {
-                    ui.label(RichText::new("Henüz çıktı yok.").color(MUTED));
+                    ui.label(RichText::new(t.no_output).color(MUTED));
                     return;
                 }
                 // Only the rows in view are laid out: with the emulator's
@@ -1815,41 +2045,60 @@ impl App {
     }
 
     fn actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let t = i18n::strings(self.s.language);
         ui.horizontal(|ui| {
-            let idle = self.running.is_none();
-            ui.add_enabled_ui(idle, |ui| {
-                if secondary(ui, "Shader'ları derle")
-                    .on_hover_text("Oyundaki tüm gölgelendiricileri önceden çevirir. Bir kez, birkaç dakika. Oyun içi takılmayı azaltır.")
-                    .clicked()
-                {
-                    self.shader_stamp = Some(self.stamp());
-                    self.start(Task::Shaders, ctx);
+            if self.s.simple_mode {
+                let problems = self.problems();
+                if let Some(first) = problems.first() {
+                    ui.label(RichText::new(format!("⚠ {first}")).color(WARN));
+                } else {
+                    let active = if self.s.active_saved.is_empty() {
+                        profile_title(self.s.profile, t)
+                    } else {
+                        self.s.active_saved.as_str()
+                    };
+                    ui.label(
+                        RichText::new(format!("{}: {active}  ·  F1 / F3", t.profile_prefix))
+                            .size(13.0)
+                            .color(MUTED),
+                    );
                 }
-                if secondary(ui, "Pipeline'ları ısıt")
-                    .on_hover_text("Daha önceki oyunlarda kaydedilen pipeline'ları sürücü önbelleğine hazırlar. Önce bir kez \"Pipeline'ları kaydet\" açıkken oyna.")
-                    .clicked()
-                {
-                    self.start(Task::Warm, ctx);
-                }
-            });
-            if secondary(ui, "Önbellek klasörü").clicked() {
-                let dir = self.s.cache_dir.trim().to_string();
-                if !dir.is_empty() {
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+            } else {
+                let idle = self.running.is_none();
+                ui.add_enabled_ui(idle, |ui| {
+                    if secondary(ui, t.compile_shaders)
+                        .on_hover_text(t.compile_shaders_tip)
+                        .clicked()
+                    {
+                        self.shader_stamp = Some(self.stamp());
+                        self.start(Task::Shaders, ctx);
+                    }
+                    if secondary(ui, t.warm_pipelines)
+                        .on_hover_text(t.warm_pipelines_tip)
+                        .clicked()
+                    {
+                        self.start(Task::Warm, ctx);
+                    }
+                });
+                if secondary(ui, t.cache_folder).clicked() {
+                    let dir = self.s.cache_dir.trim().to_string();
+                    if !dir.is_empty() {
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                    }
                 }
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Some(r) = &self.running {
-                    let label = format!("DURDUR · {}", r.task.label());
+                    let label = format!("{} · {}", t.stop, task_label(r.task, t));
                     if play_button(ui, &label, true, (ERR, Color32::from_rgb(0x8B, 0x3D, 0xFF))).clicked() {
                         self.restart = false;
                         self.stop();
                     }
                 } else {
                     let ready = self.problems().is_empty();
-                    let r = play_button(ui, "OYNA", ready, (ACCENT, SUNSET));
+                    let r = play_button(ui, t.play, ready, (ACCENT, SUNSET));
                     let r = if ready {
                         r
                     } else {
@@ -1871,6 +2120,7 @@ impl App {
     /// the next start, back to the game, start again, quit. A window of its
     /// own, always on top, in the middle of the screen.
     fn game_menu(&mut self, ctx: &egui::Context) {
+        let t = i18n::strings(self.s.language);
         let monitor = ctx
             .input(|i| i.viewport().monitor_size)
             .filter(|m| m.x > 0.0 && m.y > 0.0)
@@ -1880,8 +2130,9 @@ impl App {
         let size = Vec2::new((monitor.x - 80.0).min(1180.0), (monitor.y - 120.0).min(900.0));
         let banner = self.banner.clone();
         let id = egui::ViewportId::from_hash_of("victory-game-menu");
+        let win_title = "Neon Riptide VI · Game Menu";
         let builder = egui::ViewportBuilder::default()
-            .with_title("Neon Riptide VI · Oyun menüsü")
+            .with_title(win_title)
             .with_inner_size(size)
             .with_position(((monitor - size) * 0.5).to_pos2())
             .with_decorations(false)
@@ -1901,7 +2152,7 @@ impl App {
                 // keys and the held cursor stayed the game's. The game allowed any
                 // process the front when it sent F1.)
                 if self.menu_frames % 5 == 1 {
-                    bring_to_front("Neon Riptide VI · Oyun menüsü");
+                    bring_to_front(win_title);
                 }
                 vctx.request_repaint();
             }
@@ -1927,7 +2178,7 @@ impl App {
                         sunset(&p, band);
                     }
                     // What this is and how to leave it, as a chip at the top right.
-                    let title = p.layout_no_wrap("OYUN MENÜSÜ  ·  F1 ya da Esc: oyuna dön".into(), head(15.0), TEXT);
+                    let title = p.layout_no_wrap(t.menu_chip.into(), head(15.0), TEXT);
                     let chip = egui::Rect::from_min_size(
                         egui::pos2(band.right() - title.size().x - 40.0, band.top() + 14.0),
                         Vec2::new(title.size().x + 24.0, 30.0),
@@ -1944,46 +2195,46 @@ impl App {
                         ui.horizontal_top(|ui| {
                             ui.vertical(|ui| {
                             ui.set_width(left_w);
-                            feature_card(ui, "KAMERA VE FARE", "ANINDA", CYAN, |ui| {
-                                changed |= toggle_row(ui, "Klavye ve fare", "Kapalı: yalnızca gamepad.", &mut self.s.keyboard);
-                                changed |= toggle_row(ui, "Fareyle kamera", "Fare kamerayı çevirir; Alt basılıyken imleç serbest.", &mut self.s.mouse_look);
-                                changed |= slider_row(ui, "Hassasiyet", "Kameranın fareye tepkisi.", &mut self.s.mouse_sens, 0.25..=4.0);
-                                changed |= toggle_row(ui, "Y eksenini ters çevir", "Yukarı = aşağı bak.", &mut self.s.invert_y);
-                                ui.label(RichText::new("İşlem önceliği").color(TEXT));
+                            feature_card(ui, t.menu_cam_title, t.menu_live_badge, CYAN, |ui| {
+                                changed |= toggle_row(ui, t.keyboard_mouse, t.keyboard_mouse_hint, &mut self.s.keyboard);
+                                changed |= toggle_row(ui, t.mouse_look, t.mouse_look_hint, &mut self.s.mouse_look);
+                                changed |= slider_row(ui, t.mouse_sens, t.mouse_sens_hint, &mut self.s.mouse_sens, 0.25..=4.0);
+                                changed |= toggle_row(ui, t.invert_y, t.invert_y_hint, &mut self.s.invert_y);
+                                ui.label(RichText::new(t.priority_label).color(TEXT));
                                 ui.horizontal_wrapped(|ui| {
-                                    changed |= priority_picker(ui, &mut self.s);
+                                    changed |= priority_picker(ui, &mut self.s, t);
                                 });
                             });
                             });
                             ui.add_space(14.0);
                             ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
-                            feature_card(ui, "GÖRÜNTÜ", "YENİDEN BAŞLATINCA", SUNSET, |ui| {
+                            feature_card(ui, t.menu_pic_title, t.menu_restart_badge, SUNSET, |ui| {
                                 changed |= self.upscale_ui(ui, true);
-                                changed |= slider_row(ui, "Ortam ışığı", "Karanlık yerlerin aydınlığı.", &mut self.s.ambient, 0.0..=2.0);
+                                changed |= slider_row(ui, t.ambient_label, t.ambient_hint, &mut self.s.ambient, 0.0..=2.0);
                             });
                             });
                         });
                         self.mark_custom(changed);
                         ui.add_space(8.0);
                         if restart_needed {
-                            note(ui, SUNSET, "Görüntü ayarları değişti: \"Yeniden başlat\" oyunu bu ayarlarla yeniden açar.");
+                            note(ui, SUNSET, t.menu_restart_note);
                         } else if !playing {
-                            note(ui, MUTED, "Oyun çalışmıyor.");
+                            note(ui, MUTED, t.menu_not_running);
                         } else {
-                            note(ui, MUTED, "Kamera ve fare ayarları oyuna anında gider.");
+                            note(ui, MUTED, t.menu_live_note);
                         }
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
-                            if play_button(ui, "OYUNA DÖN", true, (ACCENT, SUNSET)).clicked() {
+                            if play_button(ui, t.back_to_game, true, (ACCENT, SUNSET)).clicked() {
                                 close = true;
                             }
                             ui.add_space(8.0);
                             let col = if restart_needed { SUNSET } else { CYAN };
-                            if ui.add_enabled(playing, neon("YENİDEN BAŞLAT", col, 190.0)).clicked() {
+                            if ui.add_enabled(playing, neon(t.restart_game, col, 190.0)).clicked() {
                                 restart = true;
                             }
-                            if ui.add_enabled(playing, neon("OYUNDAN ÇIK", ERR, 170.0)).clicked() {
+                            if ui.add_enabled(playing, neon(t.quit_game, ERR, 170.0)).clicked() {
                                 quit = true;
                             }
                         });
@@ -2423,8 +2674,8 @@ fn neon_text(p: &egui::Painter, at: egui::Pos2, text: &str, size: f32, col: Colo
     p.text(at, egui::Align2::LEFT_TOP, text, head(size), lerp(col, Color32::WHITE, 0.45));
 }
 
-fn setup_style(ctx: &egui::Context) {
-    // Segoe UI for text, Bahnschrift for headings; both cover Turkish.
+fn apply_fonts(ctx: &egui::Context, include_cjk: bool) {
+    // Segoe UI for text, Bahnschrift for headings; optionally add CJK Windows fallback fonts.
     let mut fonts = FontDefinitions::default();
     for (name, file) in [("segoe", "segoeui.ttf"), ("bahn", "bahnschrift.ttf")] {
         if let Ok(bytes) = std::fs::read(format!("C:\\Windows\\Fonts\\{file}")) {
@@ -2440,6 +2691,15 @@ fn setup_style(ctx: &egui::Context) {
             .or_default()
             .insert(0, "segoe".into());
     }
+    if include_cjk {
+        for (idx, file) in ["msyh.ttc", "YuGothR.ttc", "meiryo.ttc", "simhei.ttf", "msgothic.ttc"].iter().enumerate() {
+            if let Ok(bytes) = std::fs::read(format!("C:\\Windows\\Fonts\\{file}")) {
+                let key = format!("cjk_{idx}");
+                fonts.font_data.insert(key.clone(), Arc::new(FontData::from_owned(bytes)));
+                fonts.families.entry(FontFamily::Proportional).or_default().push(key);
+            }
+        }
+    }
     let mut heading: Vec<String> = Vec::new();
     if fonts.font_data.contains_key("bahn") {
         heading.push("bahn".into());
@@ -2447,6 +2707,10 @@ fn setup_style(ctx: &egui::Context) {
     heading.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
     fonts.families.insert(FontFamily::Name(HEAD.into()), heading);
     ctx.set_fonts(fonts);
+}
+
+fn setup_style(ctx: &egui::Context, include_cjk: bool) {
+    apply_fonts(ctx, include_cjk);
 
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG;
@@ -2496,8 +2760,18 @@ fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, mine: T, label: 
     picked
 }
 
+/// Compact toggle button for sidebar mode switching.
+fn compact_mode_pill(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+    let b = egui::Button::new(RichText::new(label).font(head(13.0)).color(if selected { ON_ACCENT } else { TEXT }))
+        .fill(if selected { ACCENT } else { CARD_HI })
+        .stroke(Stroke::new(1.0, if selected { ACCENT } else { BORDER }))
+        .corner_radius(CornerRadius::same(7))
+        .min_size(Vec2::new(ui.available_width(), 28.0));
+    ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Normal, above normal or high priority (two switches of the settings).
-fn priority_picker(ui: &mut egui::Ui, s: &mut Settings) -> bool {
+fn priority_picker(ui: &mut egui::Ui, s: &mut Settings, t: &Strings) -> bool {
     #[derive(Clone, Copy, PartialEq)]
     enum P {
         Normal,
@@ -2512,9 +2786,9 @@ fn priority_picker(ui: &mut egui::Ui, s: &mut Settings) -> bool {
         P::Normal
     };
     let mut changed = false;
-    changed |= segmented(ui, &mut p, P::Normal, "Normal");
-    changed |= segmented(ui, &mut p, P::Above, "Normalin üstü");
-    changed |= segmented(ui, &mut p, P::High, "Yüksek");
+    changed |= segmented(ui, &mut p, P::Normal, t.prio_normal);
+    changed |= segmented(ui, &mut p, P::Above, t.prio_above);
+    changed |= segmented(ui, &mut p, P::High, t.prio_high);
     if changed {
         s.above_normal_priority = p != P::Normal;
         s.high_priority = p == P::High;

@@ -4,6 +4,7 @@
 //! Names and meanings come from the strings inside the VIctory binary and
 //! from the original `Play-VIctory.cmd`.
 
+use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -161,6 +162,7 @@ pub enum Profile {
 }
 
 impl Profile {
+    #[allow(dead_code)]
     pub fn title(self) -> &'static str {
         match self {
             Profile::ThisPc => "Bu PC için",
@@ -339,6 +341,10 @@ pub struct Settings {
     pub vehicle_lod_bias: f32,
     pub low_shadows: String,
     pub low_volumetric: bool,
+    /// Reduced-clutter Simple Mode UI (default: true).
+    pub simple_mode: bool,
+    /// UI language (`Auto` detects the Windows system display language).
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -410,6 +416,8 @@ impl Default for Settings {
             vehicle_lod_bias: 0.0,
             low_shadows: String::new(),
             low_volumetric: false,
+            simple_mode: true,
+            language: Language::Auto,
         };
         s.apply_profile(Profile::ThisPc, 6);
         // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
@@ -1294,6 +1302,9 @@ impl SavedProfile {
         s.cache_dir = current.cache_dir.clone();
         s.profile = Profile::Custom;
         s.active_saved = self.name.clone();
+        // Keep UI preferences intact when switching profiles.
+        s.simple_mode = current.simple_mode;
+        s.language = current.language;
         // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
         s.layer = Layer::Ours;
         s
@@ -1401,6 +1412,36 @@ mod shared_memory_trials {
         assert!(e.iter().any(|(k, v)| k == "VICTORY_CARD_CPU_HEAP" && v == "1"));
         s.rebar_windows = RebarWindows::Off;
         assert!(s.env().iter().any(|(k, v)| k == "VICTORY_WINDOWS_BAR_MB" && v == "0"));
+    }
+}
+
+#[cfg(test)]
+mod ui_preference_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_json_defaults_to_simple_mode_and_auto_language() {
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(s.simple_mode);
+        assert_eq!(s.language, Language::Auto);
+    }
+
+    #[test]
+    fn saved_profile_preserves_ui_preferences() {
+        let mut s = Settings::default();
+        s.texture_stage_mb = 192;
+        s.simple_mode = false;
+        s.language = Language::En;
+        let saved = SavedProfile::new("Test", &s);
+
+        let mut current = Settings::default();
+        current.simple_mode = true;
+        current.language = Language::De;
+
+        let loaded = saved.applied_to(&current);
+        assert!(loaded.simple_mode);
+        assert_eq!(loaded.language, Language::De);
+        assert_eq!(loaded.texture_stage_mb, 192);
     }
 }
 

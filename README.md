@@ -6,114 +6,94 @@
   <img src="docs/vl3060/neon-riptide-vi-logo.png" alt="Neon Riptide VI logo" width="180">
 </p>
 
-<h1 align="center">Neon Riptide VI · v3.0</h1>
+<h1 align="center">Neon Riptide VI · v4</h1>
 
-<p align="center"><b>Düşük sistemde akıcı oynatmak.</b><br>
-RTX 3060 · Ryzen 5 3500X · 16 GB RAM için ayarlar, düzeltmeler ve kendi launcher'ımız.<br>
-<i>VIctory tabanlı (eski adı: VIctory Launcher 3060).</i></p>
+<p align="center"><b>Smooth gameplay on modest and mid-range PCs.</b><br>
+Tuned presets, compatibility layer patches, and a custom Rust launcher built around RTX 3060 · Ryzen 5 3500X · 16 GB RAM.<br>
+<i>Built on VIctory / foxhound (formerly VIctory Launcher 3060).</i></p>
 
-<p align="center"><img src="docs/vl3060/launcher-ana-sayfa.png" alt="Launcher ana sayfa" width="760"></p>
+<p align="center"><img src="docs/vl3060/launcher-ana-sayfa.png" alt="Launcher home view" width="760"></p>
 
-> **Yasal not:** Bu depoda hiçbir oyun dosyası, oyun kodu, anahtar ya da oyundan çıkarılmış veri yoktur. Yalnızca
-> çalıştırmaya yasal hakkın olan kendi kopyanla kullan. AMD FidelityFX DLL'leri de depoda değildir (aşağıya bak).
-> Tüm özgün kod **GPL-3.0-or-later** lisanslıdır ([LICENSE](LICENSE)).
+> **Legal Notice:** This repository contains no game files, game code, cryptographic keys, or extracted assets.
+> Use only with a legal copy of your own title dump. Third-party NVIDIA Streamline SDK DLLs are not redistributed here.
+> All original code in this project is licensed under **GPL-3.0-or-later** ([LICENSE](LICENSE)).
 
-## Hazır sürümü indir (v3.0)
+## What's New in v4
 
-Derlemekle uğraşmak istemiyorsan **[Releases](https://github.com/notrexa/Neon-Riptide-VI/releases/latest)**'ten
-`NeonRiptideVI-v3.0.zip`'i indir, bir klasöre çıkar ve `NeonRiptideVI.exe`'yi aç. İçinde launcher
-(`NeonRiptideVI.exe`), katman (`victory.exe`), AMD FidelityFX ve Intel XeSS dosyaları ve kapalı olarak MFG Unlocker ile OptiScaler var. Oyun dosyası ve NVIDIA dosyası içermez.
+Detailed technical notes and measurements: [GELISME-BELGESI.md](GELISME-BELGESI.md) · Full changelog: [GUNCELLEMELER.md](GUNCELLEMELER.md) · Architecture: [SISTEM.md](SISTEM.md).
 
-## Ek dosyalar ve modlar (isteğe bağlı)
+### Launcher (`launcher-3060` → `NeonRiptideVI.exe`)
+- **Simple Mode (default) & Advanced Mode:** Simple Mode streamlines the sidebar to **Home**, **Graphics**, and **Controls**, hiding low-level `VICTORY_*` environment clutter while keeping 1-click profile switching on Home and a 3-button **View Distance / Quality preset** (*Stock / Balanced / High FPS*) in Graphics. Switch back to **Advanced** at any time for all 7 tabs and full tuning.
+- **11-Language UI with Automatic OS Detection:** Automatically detects your Windows display language via `GetUserDefaultUILanguage()` (`Auto`), with manual override for **Türkçe, English, Español, Português, Deutsch, Français, Italiano, Polski, Русский, 简体中文, 日本語** (loading Windows CJK fallback fonts automatically when Chinese or Japanese is selected).
+- **F1 In-Game Overlay & F3 Driving Mode:** Press `F1` inside the game window for live camera/mouse/sensitivity/priority adjustments and 1-click restart; press `F3` in vehicles to toggle Driving WASD (`W` = throttle, `S` = brake/reverse, `Space` = handbrake).
+- **Mod Safety & RAGE 9 Engine Controls:** Exposed byte-checked Hydra LOD/shadow/cull knobs in Graphics and added startup warnings for conflicting `MFGUnlocker.dll` + `winhttp.dll` combinations.
 
-Bunlar başkalarına ait. **v3.0 zip'inde** AMD FidelityFX ve Intel XeSS dosyaları hazır geliyor; MFG Unlocker 1.7.2 ve
-OptiScaler 0.9.5 de `Modlar\` klasöründe **kapalı** olarak duruyor (resmî sürümlerin değiştirilmemiş kopyaları,
-lisanslarıyla). Açmak için dosyalarını **`NeonRiptideVI.exe` ile `victory.exe`'nin bulunduğu klasöre** kopyala;
-launcher Oyna'ya basınca bulduklarını oyuna kendisi yükler. Kaynaktan derliyorsan hepsini aşağıdaki sayfalardan indir.
+### Compatibility Layer (`foxhound` + Leila + Hydra patches)
+- **Stability & `quiet_budget` Crash Fix:** Resolved the `clamp(min > max)` panic in `draw.rs` and removed aggressive `VICTORY_TEXTURE_CATCHUP=1` spikes on 16 GB systems.
+- **16 Leila Patches (GPL-3.0):** Paired `wave64` emulation (`0008`), open-water 16×16 fix + VRAM budget gate (`0004`, keyed by `VICTORY_WATER_TILE_SLOTS`), gentle working-set trim on tight RAM (`0012`), primed static-sampler pipeline library (`0006`), neutral grey waiting texture slots (`0022`), batched/AVX2/word-at-a-time write-watch & refresh optimizations (`0007`, `0010`, `0026–0030`), and floor/mirror/NaN visual fixes (`0021`, `0023–0025`).
+- **`VICTORY_UNIFIED_BACK` Copy-Back Reduction:** Classifies GPU-written memory regions so buffers unread by the CPU avoid system-RAM readback (measured **21.2 MB → 0.6 MB/frame**).
+- **`watch.rs` Lock Fast-Path:** Single-pass `ask_once`, atomic `KEPT` fast-path, and $O(\log N)$ `ahead_contains` range search.
+- **Hydra RAGE 9 LOD / Quality Overrides (`ToLIManl/VIctory-Hydra`, GPL-3.0):** Byte-checked runtime patches in `victory-loader` (`VICTORY_LOD_SCALE`, `VICTORY_SMALL_CULL`, `VICTORY_VEHICLE_LOD_BIAS`, `VICTORY_LOW_SHADOWS`, shadow/foliage/stream-pool options).
+- **Upscaling & Frame Generation:** Built-in FSR 4 path (`VICTORY_FSR_PATH`), AMD FidelityFX Frame Generation (`VICTORY_FRAMEGEN=fsr`), and NVIDIA DLSS / Frame Generation support (`Series S` & `Series X` profiles).
 
-| Ne | Ne işe yarar | Nereden | Nereye / hangi adla |
+<p align="center"><img src="docs/vl3060/launcher-grafik.png" alt="Graphics tab: FSR / DLSS and Frame Generation" width="760"></p>
+<p align="center"><img src="docs/vl3060/oyun-ici-menu.png" alt="In-game F1 overlay menu" width="620"></p>
+
+## Optional Third-Party Mods & SDKs
+
+Third-party binaries belong to their respective authors and are not part of Neon Riptide VI. Place optional DLLs **next to `NeonRiptideVI.exe` and `victory.exe`** — the launcher injects detected game-side DLLs without loading them into the launcher UI process itself.
+
+| Component | Purpose | Source | Placement / Filename |
 |---|---|---|---|
-| **AMD FidelityFX SDK** | FSR kare üretimi (her kartta) | [GPUOpen-LibrariesAndSDKs/FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases) | `Kits/FidelityFX/signedbin/` içindeki `amd_fidelityfx_loader_dx12.dll` ve `amd_fidelityfx_framegeneration_dx12.dll` → `fsr\` klasörü |
-| **MFG Unlocker** (MIT) | RTX 20/30'da DLSS çoklu kare üretimi | [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) | `MFGUnlocker.dll` adıyla. **`winmm.dll` adıyla koyma**: Windows onu launcher'a da yükler ve launcher bozulur. |
-| **Intel XeSS SDK** | MFG Unlocker'ın XeSS kare üretimi yolu | [intel/xess](https://github.com/intel/xess/releases) | `bin/libxess_fg.dll` ve `bin/libxell.dll` → `RTXMFG-XeSS\` klasörü |
-| **OptiScaler** (GPL-3.0) | Büyütücü değiştirme, FSR/XeSS kare üretimi | [optiscaler/OptiScaler](https://github.com/optiscaler/OptiScaler) | `winhttp.dll` adıyla. **`version.dll` / `dxgi.dll` / `winmm.dll` adıyla koyma** (launcher'ı bozar), `OptiScaler.dll` adıyla da çalışmaz. |
-| **DLSS Enabler** (MIT) | DLSS'i olmayan kartlarda DLSS çağrılarını FSR/XeSS'e çevirir | [artur-graniszewski/DLSS-Enabler](https://github.com/artur-graniszewski/DLSS-Enabler) | OptiScaler ile birlikte gelir; yükleyicisini `winhttp.dll` adıyla koy (başka adla "Proxy has an incompatible file name" der) |
-| **fakenvapi** (MIT) | Reflex / NVAPI taklidi (OptiScaler ile) | [optiscaler/fakenvapi](https://github.com/optiscaler/fakenvapi) | `nvapi64.dll`, aynı klasöre |
-| **NVIDIA Streamline** | DLSS (yalnızca Series X) | [NVIDIA Streamline](https://github.com/NVIDIAGameWorks/Streamline/releases) | Launcher'da Grafik → DLSS → Streamline klasörü |
+| **AMD FidelityFX SDK** | FSR Frame Generation (all GPUs) | [GPUOpen-LibrariesAndSDKs/FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases) | Copy `amd_fidelityfx_loader_dx12.dll` & `amd_fidelityfx_framegeneration_dx12.dll` from `Kits/FidelityFX/signedbin/` into `fsr\` |
+| **NVIDIA Streamline** | DLSS & DLSS Frame Generation | [NVIDIAGameWorks/Streamline](https://github.com/NVIDIAGameWorks/Streamline/releases) | Point Launcher → **Graphics** → **DLSS** → **Streamline folder** to `bin\x64` |
+| **MFG Unlocker** (MIT) | Multi-Frame Gen on RTX 20/30 | [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) | Keep as `MFGUnlocker.dll` (**never** `winmm.dll`; do not combine with `winhttp.dll`) |
+| **Intel XeSS SDK** | XeSS Frame Gen path for MFG Unlocker | [intel/xess](https://github.com/intel/xess/releases) | Copy `bin/libxess_fg.dll` & `bin/libxell.dll` into `RTXMFG-XeSS\` |
+| **OptiScaler** (GPL-3.0) | Upscaler swap / FSR/XeSS Frame Gen | [optiscaler/OptiScaler](https://github.com/optiscaler/OptiScaler) | Rename to `winhttp.dll` (do **not** use `version.dll`, `dxgi.dll`, or `winmm.dll`) |
+| **DLSS Enabler** (MIT) | Translates DLSS calls to FSR/XeSS | [artur-graniszewski/DLSS-Enabler](https://github.com/artur-graniszewski/DLSS-Enabler) | Rename installer DLL to `winhttp.dll` (do not run alongside `MFGUnlocker.dll`) |
+| **fakenvapi** (MIT) | Reflex / NVAPI shim (with OptiScaler) | [optiscaler/fakenvapi](https://github.com/optiscaler/fakenvapi) | Place `nvapi64.dll` next to `victory.exe` |
 
-> Üçüncü taraf modlar imzasızdır ve bu projenin parçası değildir; sorun çıkarsa önce onları kaldır.
+> Third-party mods are unsupported upstream; remove them first if you encounter startup crashes (such as `0xC0000409`).
 
-## Bu sürümde neler var
+## Repository Structure
 
-Ayrıntılı liste: [GUNCELLEMELER.md](GUNCELLEMELER.md). Sistemin nasıl çalıştığı: [SISTEM.md](SISTEM.md).
-
-- **v3.0:** ilk derlenmiş sürüm. F1 oyun menüsü ekrana göre büyüyor ve üstünde banner var; sağ kart artık taşmıyor.
-  OptiScaler / DLSS Enabler da yalnızca oyuna yükleniyor, launcher'ı kapatmıyor.
-- **v2.4:** yeni logo, simge ve banner; launcher Ana sayfasında GitHub güncellemeleri.
-- **v2.3 · Neon Riptide VI:** yeni isim; Profiller sekmesi (kayıtlı ayarlar), katman seçimi (bizim / VIctory-NVIDIA / ikisi bir arada), ortak bellek denemeleri (kart pencereleri, küçük gönderimleri birleştirme, CPU yığını), performans paketi "Test D", MFG Unlocker gibi modlar yalnızca oyuna yükleniyor, takılma önleme: katman ya da ayar değişince shader'lar oyundan önce bir kez çevriliyor.
-- **v2.2:** Series S'te FSR çökmesi giderildi (yalnızca Kalite), F1 menüsü launcher küçültülmüşken de açılıyor, VIctory-NVIDIA'dan gölgelendirici ve yüz düzeltmeleri, yoğun şehirde GPU takılmalarını kaldıran adım sınırı, 4 GB kart profili. Oyna artık oyunu hemen başlatıyor.
-
-- **Yeni katman tabanı:** [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound) (0.2.0-pre.4).
-  Sahne geçişinde donmayı önleyen yumuşak görünümler, daha ucuz tanımlayıcı eşitlemesi, oyun açıkken okunan
-  klavye/fare dosyası. v1'deki düzeltmelerimiz bu tabana taşındı.
-- **FSR Kare Üretimi (deneysel):** AMD FidelityFX Frame Generation'ı kendimiz ekledik; her ekran kartında çalışır
-  (RTX 3060 dahil). Ekrandaki FPS yaklaşık iki katına çıkar. `VICTORY_FRAMEGEN=fsr`.
-- **Yeni launcher tasarımı:** 80'ler Miami gecesi teması, sayfalara ayrılmış ayarlar, "Yeni altyapı" sayfası.
-- **Oyun içi menü (F1):** oyunun üstünde açılır; kamera/fare ve öncelik anında, görüntü ayarları tek tuşla yeniden
-  başlatınca uygulanır.
-- **v2.1: FSR / DLSS modları** (Yerel AA, Kalite, Dengeli, Performans, Ultra performans), FSR ya da DLSS kare
-  üretimi ve **foxhound'un ayarları** (pencere, kare hızı, yerel 1440p, kart belleği sınırı, öncelik, teşhis
-  derlemesi).
-
-<p align="center"><img src="docs/vl3060/launcher-grafik.png" alt="Grafik sayfası: FSR / DLSS modları" width="760"></p>
-<p align="center"><img src="docs/vl3060/oyun-ici-menu.png" alt="Oyun içi F1 menüsü" width="620"></p>
-
-## Klasörler
-
-| Klasör | İçerik |
+| Path | Contents |
 |---|---|
-| `apps/`, `crates/` | Katman (`victory.exe`): foxhound + bizim düzeltmeler + FSR kare üretimi |
-| `crates/victory-gpu/src/streamline/fsr.rs` | FSR kare üretimi |
-| `launcher-3060/` | Kendi launcher'ımız (Rust, egui) |
-| `launcher/` | foxhound'un kendi launcher'ı (C#), karşılaştırma için |
-| `docs/README-foxhound.md` | foxhound'un özgün açıklaması |
+| `apps/`, `crates/` | Compatibility layer (`victory.exe`): `foxhound` + Leila + Hydra + `UNIFIED_BACK` + FSR Frame Gen |
+| `crates/victory-gpu/src/streamline/fsr.rs` | AMD FidelityFX Frame Generation integration |
+| `launcher-3060/` | Custom Neon Riptide VI launcher (Rust, `eframe`/`egui`, 11 languages, Simple/Advanced modes) |
+| `launcher/` | Upstream `foxhound` C# launcher (kept for reference) |
+| `docs/` | Architecture notes and UI screenshots |
+| `GELISME-BELGESI.md` · `GUNCELLEMELER.md` | Development progression report and detailed changelog |
 
-## Derleme
+## Building from Source
 
-Gerekenler: Windows 10/11 x64, AVX2'li işlemci, Shader Model 6.6 ve mesh shader destekli D3D12 kartı, Rust araç
-zinciri (`rust-toolchain.toml`) ve MSVC C++ Build Tools.
+**Requirements:** Windows 10/11 x64, CPU with AVX2, DirectX 12 GPU (Shader Model 6.6 & mesh shaders), Rust toolchain (`rust-toolchain.toml`), and MSVC C++ Build Tools.
 
 ```powershell
-git clone -b v2 https://github.com/voyagotest/VIctory-Launcher-3060.git
-cd VIctory-Launcher-3060
-# Katman
+git clone -b v4 https://github.com/notrexa/Neon-Riptide-VI.git
+cd Neon-Riptide-VI
+
+# Build compatibility layer (victory.exe)
 cargo build --release --locked -p victory --target-dir target/dist
-# Launcher
+
+# Build Neon Riptide VI launcher
 cd launcher-3060
 cargo build --release
 ```
 
-Sonra `target\dist\release\victory.exe` ile `launcher-3060\target\release\victory-launcher.exe`'yi aynı klasöre
-koy (launcher'ın adını `VIctory-Launcher.exe` yapabilirsin) ve launcher'ı aç. Oyun klasörü ve önbellek yolları
-otomatik bulunur.
+Copy `target\dist\release\victory.exe` and `launcher-3060\target\release\victory-launcher.exe` (optionally renamed to `NeonRiptideVI.exe`) into the same folder, then launch `NeonRiptideVI.exe` and select your game dump folder on the **Home** tab.
 
-### FSR kare üretimi için
+## Built-in Presets
 
-[AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases) 2.x'i indir,
-`Kits/FidelityFX/signedbin/` içindeki `amd_fidelityfx_loader_dx12.dll` ve
-`amd_fidelityfx_framegeneration_dx12.dll` dosyalarını `victory.exe`'nin yanındaki `fsr\` klasörüne koy
-(başka yer için `VICTORY_FSR_DIR`). Sonra launcher'da **Yeni altyapı → FSR kare üretimini aç**.
-
-## Profiller
-
-| Profil | Ne için |
+| Profile | Target Hardware & Behavior |
 |---|---|
-| Bu PC için | RTX 3060 / Ryzen 5 3500X / 16 GB'ta test edilen ayarlar (960×540 iç çözünürlük, küçük doku paketleri) |
-| RTX 4060 / i5-13400F | 8 GB kart, 32 GB RAM: Series S, FSR4 ile 1080p (henüz denenmedi) |
-| Orijinal (pareto) | Hiçbir şey değiştirilmeden |
-| Özel | Kendi ayarların |
+| **For this PC** | Tuned for RTX 3060 12 GB / Ryzen 5 3500X / 16 GB RAM: balanced CPU worker limits, small texture staging packets, safe NVIDIA defaults |
+| **RTX 4060 / i5-13400F** | Series S 1080p FSR4, fast-core scheduling, Port 1 off for 8 GB cards |
+| **4 GB GPU** | Series S 1280×720, reduced GPU buffer sizes, on-demand mip levels |
+| **Stock (pareto)** | Unmodified baseline `Play-VIctory.cmd` settings |
+| **Custom** | Automatically selected whenever you customize an engine or graphics switch |
 
-## Teşekkürler
+## Credits
 
-[Marvisak/VIctory](https://github.com/Marvisak/VIctory), [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound),
-[DoubleGhosty/cool_fox](https://github.com/DoubleGhosty/cool_fox) ve AMD FidelityFX SDK.
+Built upon the work of [Marvisak/VIctory](https://github.com/Marvisak/VIctory), [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound), [DoubleGhosty/cool_fox](https://github.com/DoubleGhosty/cool_fox), Leila patches, [ToLIManl/VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra), and the AMD FidelityFX SDK.

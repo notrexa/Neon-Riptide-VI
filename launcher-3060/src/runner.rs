@@ -15,6 +15,7 @@ pub enum Task {
 }
 
 impl Task {
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Task::Play => "Oyun",

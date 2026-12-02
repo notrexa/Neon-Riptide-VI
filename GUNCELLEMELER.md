@@ -1,5 +1,12 @@
 # Güncellemeler
 
+## v4.1 · Neon Riptide VI · 2 December 2026
+
+### Launcher (`launcher-3060` · Simple Mode & Multi-Language UI)
+- **Simple Mode (enabled by default):** Reduced visual clutter on startup with 3 focused tabs (**Home**, **Graphics**, **Controls**), a compact 1-click profile selector on Home, a 3-button **View Distance / Quality preset** (*Stock / Balanced / High FPS*) in Graphics, and hidden low-level `VICTORY_*` details/secondary cache buttons. Switch between **Simple** and **Advanced** anytime from the sidebar.
+- **11-Language Interface & Auto-Detection (`i18n.rs`):** Automatically detects the Windows UI language via `GetUserDefaultUILanguage()` (`Auto`) and supports manual switching between **Türkçe, English, Español, Português, Deutsch, Français, Italiano, Polski, Русский, 简体中文, and 日本語**, including automatic Windows CJK font fallback loading for Chinese and Japanese.
+- **Full Localization & Shortcuts:** Translated the sidebar, Home, Graphics, Controls, Profiles, Tools/Log headers, bottom action bar, and the `F1` in-game overlay menu, and surfaced `F1` + `F3` Driving WASD hints cleanly.
+
 ## v4.0 · Neon Riptide VI · 2 Aralık 2026
 
 ### Katman (`foxhound` + Leila + Hydra yamaları)
