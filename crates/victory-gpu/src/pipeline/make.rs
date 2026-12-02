@@ -56,6 +56,86 @@ fn named(shaders: &[Arc<Shader>], name: &[u8]) -> bool {
         .any(|s| s.stage == "compute" && s.container.windows(name.len()).any(|w| w == name))
 }
 
+fn container_has_any(container: &[u8], patterns: &[&[u8]]) -> bool {
+    patterns
+        .iter()
+        .any(|pat| container.windows(pat.len()).any(|w| w == *pat))
+}
+
+fn any_stage_named(shaders: &[Arc<Shader>], patterns: &[&[u8]]) -> bool {
+    shaders
+        .iter()
+        .any(|s| container_has_any(&s.container, patterns))
+}
+
+const TREE_PATTERNS: &[&[u8]] = &[
+    b"CS_Tree_Batch",
+    b"CSComputeTreeAnim",
+    b"CSComputeSkinningTreeAnim",
+    b"CSComputeCrossCardTree",
+    b"CSComputeVSplitTree",
+    b"PropFoliageDeferred",
+    b"PropFoliageSkinDeferred",
+];
+
+const SHADOW_PATTERNS: &[&[u8]] = &[
+    b"CascadeShadows",
+    b"MS_VS_Cascade_",
+    b"MSNC_VS_Cable_Cascade",
+    b"MSNC_VS_Cable_LocalShadow",
+    b"MST_DS_Cascade_",
+    b"MST_DS_PNTri_Cascade",
+    b"MSTS_VS_Cascade_",
+    b"MSTS_VS_PNTri_Cascade",
+    b"ParaboloidShadows",
+    b"PS_CableShadow",
+    b"PS_SmhCascadeShadow",
+    b"PS_SmhLocalShadow",
+    b"ptfx_PS_shadow",
+    b"ptfx_VS_shadow",
+    b"CS_DensityShadow",
+    b"CS_DownsampleAlphaShadowMap",
+    b"CS_RTShadowTrace",
+    b"CS_RTDistantShadow",
+    b"CS_TraceShadowRays",
+    b"CS_RaytraceShadows",
+    b"CS_LaserLightShadowRaytracing",
+    b"CS_RTDistantLODLightShadow",
+];
+
+const REFLECTION_PATTERNS: &[&[u8]] = &[
+    b"MirrorReflection",
+    b"PS_MIRROR_PBR_MATERIAL",
+    b"ps_mirror_",
+    b"vs_mirror_",
+    b"PS_MirrorPedTextured",
+    b"MS_VS_RopeTransformMirror",
+    b"VS_RopeTransformMirror",
+    b"CS_ResolveToMirrorGBuffer",
+    b"PS_ResolveMirrorReprojection",
+    b"PS_ResolvePortalReflection",
+    b"PS_ModifyGBufferMirror",
+    b"BatchCullReflect",
+    b"TransformReflectionGBuffer",
+    b"TransformSkinReflectionGBuffer",
+    b"PS_ReflectionGBuffer",
+    b"PS_FogColorWaterReflection",
+    b"CS_RayPrePass_Alpha_SSR",
+    b"CS_RayPrePass_Opaque_SSR",
+    b"CS_RayPrePass_Water_SSR",
+    b"CS_ResolveScreenSpace_GBufferSSR",
+    b"CS_CombinedReflections",
+    b"ReflectiveCaustics",
+];
+
+const HORIZON_TRAFFIC_PATTERNS: &[&[u8]] = &[
+    b"CS_HorizonVehicleLight",
+    b"PS_HorizonVehicleLight",
+    b"VS_HorizonVehicleLight",
+    b"PS_DistantQuadLodLights",
+    b"VS_DistantQuadLodLights",
+];
+
 /// Shader hashes whose pipelines are left out in every build
 /// (`VICTORY_LEAVE_OUT=<16 hex digits>[,..]`; `VICTORY_SKIP_PIPELINES` does
 /// the same in diagnostics builds only). The decal heap's
@@ -102,6 +182,28 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
         *SKIP_ACTIVATE_RAYS.get_or_init(|| std::env::var_os("VICTORY_ACTIVATE_RAYS").is_some_and(|v| v == "0"));
     if skip_activate && named(shaders, b"CS_ScreenProbes_ActivateRays") {
         return Some("ray activation shader without BVH, left out");
+    }
+    static SKIP_TREES: OnceLock<bool> = OnceLock::new();
+    let skip_trees = *SKIP_TREES.get_or_init(|| std::env::var_os("VICTORY_NO_TREES").is_some_and(|v| v == "1"));
+    if skip_trees && any_stage_named(shaders, TREE_PATTERNS) {
+        return Some("tree/foliage pipeline left out (VICTORY_NO_TREES=1)");
+    }
+    static SKIP_SHADOWS: OnceLock<bool> = OnceLock::new();
+    let skip_shadows = *SKIP_SHADOWS.get_or_init(|| std::env::var_os("VICTORY_NO_SHADOWS").is_some_and(|v| v == "1"));
+    if skip_shadows && any_stage_named(shaders, SHADOW_PATTERNS) {
+        return Some("shadow pipeline left out (VICTORY_NO_SHADOWS=1)");
+    }
+    static SKIP_REFLECTIONS: OnceLock<bool> = OnceLock::new();
+    let skip_reflections =
+        *SKIP_REFLECTIONS.get_or_init(|| std::env::var_os("VICTORY_NO_REFLECTIONS").is_some_and(|v| v == "1"));
+    if skip_reflections && any_stage_named(shaders, REFLECTION_PATTERNS) {
+        return Some("reflection pipeline left out (VICTORY_NO_REFLECTIONS=1)");
+    }
+    static SKIP_HORIZON_TRAFFIC: OnceLock<bool> = OnceLock::new();
+    let skip_horizon_traffic = *SKIP_HORIZON_TRAFFIC
+        .get_or_init(|| std::env::var_os("VICTORY_NO_HORIZON_TRAFFIC").is_some_and(|v| v == "1"));
+    if skip_horizon_traffic && any_stage_named(shaders, HORIZON_TRAFFIC_PATTERNS) {
+        return Some("horizon traffic pipeline left out (VICTORY_NO_HORIZON_TRAFFIC=1)");
     }
     None
 }
@@ -719,5 +821,45 @@ mod tests {
         assert!(Arc::ptr_eq(&queue.pop(true, 1).unwrap(), &screen));
         assert!(queue.pop(true, 1).is_none());
         assert!(Arc::ptr_eq(&queue.pop(false, 1).unwrap(), &world));
+    }
+
+    #[test]
+    fn tree_patterns_match_tree_and_foliage_shaders_only() {
+        assert!(container_has_any(b"CS_Tree_BatchCull_c47eb2b0_Wrapped", TREE_PATTERNS));
+        assert!(container_has_any(b"PS_PropFoliageDeferredTo_GBuffer_33e09f97_Wrapped", TREE_PATTERNS));
+        assert!(container_has_any(b"MSNC_VS_PropFoliageSkinDeferred_11bfc62c_Wrapped", TREE_PATTERNS));
+        assert!(!container_has_any(b"PS_BuildingDeferred_1234", TREE_PATTERNS));
+    }
+
+    #[test]
+    fn shadow_patterns_skip_casters_and_keep_mask_clears_and_ui() {
+        assert!(container_has_any(b"MS_VS_CascadeShadows_draw_1234", SHADOW_PATTERNS));
+        assert!(container_has_any(b"CS_BatchCullMeshlets_ParaboloidShadows_1234", SHADOW_PATTERNS));
+        assert!(container_has_any(b"CS_RTShadowTrace32HQ_1234", SHADOW_PATTERNS));
+        assert!(!container_has_any(b"CS_ClearShadowMask_6367c9e9", SHADOW_PATTERNS));
+        assert!(!container_has_any(b"CS_GenerateShadowMasks_13d14336", SHADOW_PATTERNS));
+        assert!(!container_has_any(b"PS_ShadowRender_CSM_ST_LINEAR_1234", SHADOW_PATTERNS));
+        assert!(!container_has_any(b"FSColorInnerShadow_1234", SHADOW_PATTERNS));
+    }
+
+    #[test]
+    fn reflection_patterns_skip_mirrors_and_ssr_and_keep_ibl_and_main_pbr() {
+        assert!(container_has_any(b"MS_VS_MirrorReflectionTransform_1234", REFLECTION_PATTERNS));
+        assert!(container_has_any(b"PS_MIRROR_PBR_MATERIAL_STANDARD_1234", REFLECTION_PATTERNS));
+        assert!(container_has_any(b"CS_Prop_BatchCullReflect_1234", REFLECTION_PATTERNS));
+        assert!(container_has_any(b"CS_ResolveScreenSpace_GBufferSSR_1234", REFLECTION_PATTERNS));
+        assert!(container_has_any(b"CS_CombinedReflections_1234", REFLECTION_PATTERNS));
+        assert!(!container_has_any(b"CS_AmbientCubeIBR_CubeMap_1234", REFLECTION_PATTERNS));
+        assert!(!container_has_any(b"CS_PrefilterEnvMap0_1234", REFLECTION_PATTERNS));
+        assert!(!container_has_any(b"ps_sky_cube_reflection_1234", REFLECTION_PATTERNS));
+        assert!(!container_has_any(b"PS_SSSResolve_1234", REFLECTION_PATTERNS));
+        assert!(!container_has_any(b"TL_PS_PBR_MATERIAL_RETROREFLECTION_1234", REFLECTION_PATTERNS));
+    }
+
+    #[test]
+    fn horizon_traffic_patterns_skip_distant_traffic_lights_only() {
+        assert!(container_has_any(b"CS_HorizonVehicleLightCulling_1234", HORIZON_TRAFFIC_PATTERNS));
+        assert!(container_has_any(b"PS_DistantQuadLodLights_1234", HORIZON_TRAFFIC_PATTERNS));
+        assert!(!container_has_any(b"PS_PropVehicleDeferred_1234", HORIZON_TRAFFIC_PATTERNS));
     }
 }

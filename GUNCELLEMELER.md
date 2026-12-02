@@ -2,6 +2,22 @@
 
 [English](CHANGELOG.md) · **Türkçe**
 
+## v4.4 · Riptide · 2 Aralık 2026
+
+### Depo
+- **Depo adı artık `notrexa/Riptide`.** Launcher'ın ana sayfası güncellemeleri buradan çekiyor; README'lerdeki `git clone` satırı yeni adda.
+
+### Katman
+- **Kompakt performans monitörü (F4):** Sol üstte büyük FPS, kare süresi, renkli CPU ve GPU yük çubukları, VRAM ve RAM. Launcher'daki "FPS ve performans göstergesi" anahtarıyla açılır, oyunda F4 ile açılıp kapanır; normal (teşhis olmayan) derlemede de çalışır. Eski ayrıntılı panel `VICTORY_PANEL=full` ile.
+- **Daha fazla FPS için deneysel kısma:** ağaç ve gölge çizimlerini atlama, `VICTORY_MIP_BIAS` (dokular daha erken düşük çözünürlüğe iner), `VICTORY_WORLD_DIST_SCALE` alt sınırı 0.20'den 0.10'a. Oyunda henüz denenmedi.
+
+### Launcher
+- **Yeni görünüm (VILauncher renkleri):** nötr siyah ve gri zemin, düz pembe OYNA düğmesi, 10 px yumuşak köşeler. Sayfa değişince içerik kayarak beliriyor; yan menü satırları, üst menü, anahtarlar ve OYNA üzerine gelince yumuşakça aydınlanıyor.
+- **Profil arama kutusu** yan menünün üstünde.
+- **Oyun kapanınca launcher'ı yeniden aç:** "Oyun açılınca launcher'ı kapat" açıkken, oyun bitince launcher kendiliğinden geri gelir; oyun çöktüyse hata kodunu gösterir.
+- **Yeni ayarlar:** gölgeleri kapat, yansımaları kapat, uzak trafiği azalt.
+- Üst menüde etkin olmayan sekmeler artık gri görünüyor (hepsi beyazdı).
+
 ## v4.3 · VI Riptide · 2 Aralık 2026
 
 ### Yeni ad: VI Riptide

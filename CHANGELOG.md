@@ -2,6 +2,22 @@
 
 **English** · [Türkçe](GUNCELLEMELER.md)
 
+## v4.4 · Riptide · 2 December 2026
+
+### Repository
+- **The repository is now `notrexa/Riptide`.** The launcher's home page reads its updates from there; the READMEs' `git clone` line uses the new name.
+
+### Layer
+- **Compact performance monitor (F4):** large FPS, frame time, coloured CPU and GPU load bars, VRAM and RAM in the top-left corner. Turned on by the launcher's "FPS & performance HUD" switch, toggled in game with F4; works in normal (non-diagnostics) builds. The old detailed panel: `VICTORY_PANEL=full`.
+- **Experimental FPS trims:** skip tree and shadow draws, `VICTORY_MIP_BIAS` (textures drop to lower mips sooner), `VICTORY_WORLD_DIST_SCALE` down to 0.10 (was 0.20). Not tried in game yet.
+
+### Launcher
+- **New look (VILauncher colours):** neutral black and grey, a solid pink PLAY button, 10 px rounded corners. Pages slide in when switched; sidebar rows, the top links, switches and PLAY light up smoothly under the pointer.
+- **Profile search box** at the top of the sidebar.
+- **Reopen the launcher after the game:** with "close the launcher when the game starts" on, the launcher comes back when the game ends and shows the exit code if it crashed.
+- **New settings:** no shadows, no reflections, less distant traffic.
+- Inactive top links are now grey (they were all white).
+
 ## v4.3 · VI Riptide · 2 December 2026
 
 ### New name: VI Riptide

@@ -349,8 +349,20 @@ pub struct Settings {
     pub show_hud: bool,
     /// Skip tree & foliage draws for extra FPS (`VICTORY_NO_TREES=1`).
     pub no_trees: bool,
+    /// Skip shadow casters / RT shadow traces and drop shadows to 512px 1-cascade (`VICTORY_NO_SHADOWS=1`).
+    #[serde(default)]
+    pub no_shadows: bool,
+    /// Skip mirror re-renders, reflection GBuffer, and SSR passes (`VICTORY_NO_REFLECTIONS=1`).
+    #[serde(default)]
+    pub no_reflections: bool,
+    /// Cut distant horizon traffic shaders, aggressive vehicle LOD bias, and lower subsystem iter tier.
+    #[serde(default)]
+    pub low_traffic: bool,
     /// Close the launcher automatically once the game starts.
     pub close_on_launch: bool,
+    /// With `close_on_launch`: open the launcher again once the game ends
+    /// (a windowless copy of it waits for the game).
+    pub reopen_after_game: bool,
 }
 
 impl Default for Settings {
@@ -426,7 +438,11 @@ impl Default for Settings {
             language: Language::Auto,
             show_hud: true,
             no_trees: false,
+            no_shadows: false,
+            no_reflections: false,
+            low_traffic: false,
             close_on_launch: true,
+            reopen_after_game: true,
         };
         s.apply_profile(Profile::ThisPc, 6);
         // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
@@ -505,6 +521,10 @@ const NOT_OF_SHADERS: &[&str] = &[
     "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND",
     "VICTORY_RIPE_BLOCKS", "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_DISPLAY",
     "VICTORY_CONTROLS_FILE", "VICTORY_CACHE_DIR", "VICTORY_CAPTION", "VICTORY_TEXTURE_STAGE_MB", "VICTORY_PROFILE", "VICTORY_PANEL", "VICTORY_NO_TREES",
+    "VICTORY_NO_SHADOWS", "VICTORY_NO_REFLECTIONS", "VICTORY_MIRROR_AMBIENT", "VICTORY_NO_HORIZON_TRAFFIC",
+    "VICTORY_LOW_SHADOWS", "VICTORY_SHADOW_CASCADES", "VICTORY_SHADOW_DIST", "VICTORY_SHADOW_EXTRAS", "VICTORY_GRASS_SHADOWS",
+    "VICTORY_TREE_QUALITY", "VICTORY_TREE_TESS", "VICTORY_FOLIAGE_TIER", "VICTORY_ITER_TIER", "VICTORY_TESS_LOW",
+    "VICTORY_MIP_BIAS", "VICTORY_WORLD_DIST_SCALE", "VICTORY_LOD_SCALE", "VICTORY_SMALL_CULL", "VICTORY_VEHICLE_LOD_BIAS",
 ];
 
 /// Whether switch `k` leaves shader translations as they are.
@@ -905,7 +925,7 @@ impl Settings {
                 set("VICTORY_VIEW_THREADS", "2");
                 set("VICTORY_LAND_THREADS", "2");
             }
-            if self.reflection_estimate {
+            if self.reflection_estimate && !self.no_reflections {
                 set("VICTORY_AMBIENT_SPECULAR", "1");
             }
             if !self.water_light {
@@ -956,6 +976,25 @@ impl Settings {
                 set("VICTORY_TREE_TESS", "0");
                 set("VICTORY_FOLIAGE_TIER", "0");
                 set("VICTORY_GRASS_SHADOWS", "0");
+            }
+            if self.no_shadows {
+                set("VICTORY_NO_SHADOWS", "1");
+                set("VICTORY_LOW_SHADOWS", "512");
+                set("VICTORY_SHADOW_CASCADES", "1");
+                set("VICTORY_SHADOW_DIST", "0");
+                set("VICTORY_SHADOW_EXTRAS", "0");
+                set("VICTORY_GRASS_SHADOWS", "0");
+            }
+            if self.no_reflections {
+                set("VICTORY_NO_REFLECTIONS", "1");
+                set("VICTORY_MIRROR_AMBIENT", "0");
+            }
+            if self.low_traffic {
+                set("VICTORY_NO_HORIZON_TRAFFIC", "1");
+                set("VICTORY_ITER_TIER", "0");
+                set("VICTORY_TESS_LOW", "1");
+                let bias = self.vehicle_lod_bias.max(3.5).min(4.0);
+                set("VICTORY_VEHICLE_LOD_BIAS", &format!("{:.2}", bias));
             }
         }
         for item in self.extra_env.split([';', '\n']) {
@@ -1337,6 +1376,7 @@ impl SavedProfile {
         s.simple_mode = current.simple_mode;
         s.language = current.language;
         s.close_on_launch = current.close_on_launch;
+        s.reopen_after_game = current.reopen_after_game;
         // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
         s.layer = Layer::Ours;
         s
@@ -1457,6 +1497,7 @@ mod ui_preference_tests {
         assert!(s.simple_mode);
         assert_eq!(s.language, Language::Auto);
         assert!(s.close_on_launch);
+        assert!(s.reopen_after_game);
     }
 
     #[test]
@@ -1494,6 +1535,47 @@ mod ui_preference_tests {
         s.no_trees = true;
         assert!(not_of_shaders("VICTORY_NO_TREES"));
         assert!(s.env().iter().any(|(k, v)| k == "VICTORY_NO_TREES" && v == "1"));
+    }
+
+    #[test]
+    fn no_shadows_no_reflections_and_low_traffic_emit_expected_env_without_retranslating_shaders() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.reflection_estimate = true;
+        s.no_shadows = true;
+        s.no_reflections = true;
+        s.low_traffic = true;
+        s.vehicle_lod_bias = 1.0;
+        let env = s.env();
+        let has = |key: &str, val: &str| env.iter().any(|(k, v)| k == key && v == val);
+        assert!(has("VICTORY_NO_SHADOWS", "1"));
+        assert!(has("VICTORY_LOW_SHADOWS", "512"));
+        assert!(has("VICTORY_SHADOW_CASCADES", "1"));
+        assert!(has("VICTORY_SHADOW_DIST", "0"));
+        assert!(has("VICTORY_SHADOW_EXTRAS", "0"));
+        assert!(has("VICTORY_GRASS_SHADOWS", "0"));
+        assert!(has("VICTORY_NO_REFLECTIONS", "1"));
+        assert!(has("VICTORY_MIRROR_AMBIENT", "0"));
+        assert!(!env.iter().any(|(k, _)| k == "VICTORY_AMBIENT_SPECULAR"));
+        assert!(has("VICTORY_NO_HORIZON_TRAFFIC", "1"));
+        assert!(has("VICTORY_ITER_TIER", "0"));
+        assert!(has("VICTORY_TESS_LOW", "1"));
+        assert!(has("VICTORY_VEHICLE_LOD_BIAS", "3.50"));
+        for k in [
+            "VICTORY_NO_SHADOWS",
+            "VICTORY_LOW_SHADOWS",
+            "VICTORY_SHADOW_CASCADES",
+            "VICTORY_SHADOW_DIST",
+            "VICTORY_SHADOW_EXTRAS",
+            "VICTORY_GRASS_SHADOWS",
+            "VICTORY_NO_REFLECTIONS",
+            "VICTORY_MIRROR_AMBIENT",
+            "VICTORY_NO_HORIZON_TRAFFIC",
+            "VICTORY_ITER_TIER",
+            "VICTORY_TESS_LOW",
+        ] {
+            assert!(not_of_shaders(k), "{k} must stay in NOT_OF_SHADERS");
+        }
     }
 }
 

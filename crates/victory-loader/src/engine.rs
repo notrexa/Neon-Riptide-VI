@@ -293,16 +293,16 @@ pub fn asked_stream_pool_mb() -> Option<u32> {
     val
 }
 
-/// Parses `VICTORY_WORLD_DIST_SCALE` (`0.20..1.0`, stock = `1.0`; scales all 3 squared world LOD distances).
+/// Parses `VICTORY_WORLD_DIST_SCALE` (`0.10..1.0`, stock = `1.0`; scales all 3 squared world LOD distances).
 pub fn parse_world_dist_scale(spec: &str) -> Option<f32> {
     let s = spec.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("stock") || s.eq_ignore_ascii_case("off") || s == "0" || s == "1" || s == "1.0" {
         return None;
     }
-    s.parse::<f32>().ok().filter(|v| v.is_finite() && (0.20..1.0).contains(v))
+    s.parse::<f32>().ok().filter(|v| v.is_finite() && (0.10..1.0).contains(v))
 }
 
-/// Reads `VICTORY_WORLD_DIST_SCALE` (`0.20..1.0`, scales `sub_144FD0680` LOD0/LOD1/LOD2 squared distances).
+/// Reads `VICTORY_WORLD_DIST_SCALE` (`0.10..1.0`, scales `sub_144FD0680` LOD0/LOD1/LOD2 squared distances).
 pub fn asked_world_dist_scale() -> Option<f32> {
     let spec = std::env::var("VICTORY_WORLD_DIST_SCALE").ok()?;
     let trimmed = spec.trim();
@@ -311,7 +311,7 @@ pub fn asked_world_dist_scale() -> Option<f32> {
     }
     let val = parse_world_dist_scale(trimmed);
     if val.is_none() {
-        eprintln!("VIctory: VICTORY_WORLD_DIST_SCALE={spec}: expected 0/1/stock or float 0.20..1.0");
+        eprintln!("VIctory: VICTORY_WORLD_DIST_SCALE={spec}: expected 0/1/stock or float 0.10..1.0");
     }
     val
 }

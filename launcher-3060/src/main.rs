@@ -23,24 +23,24 @@ use std::sync::{Arc, Mutex};
 // ---- design tokens: GTA VI's dusk (VILauncher's layout): a deep violet
 // night, and the VI logo's sunset (gold → orange → pink → violet) for what
 // matters ----------------------------------------------------------------
-const BG: Color32 = Color32::from_rgb(0x0F, 0x0A, 0x1A);
+const BG: Color32 = Color32::from_rgb(0x0C, 0x0C, 0x10);
 /// The sidebar.
-const PANEL: Color32 = Color32::from_rgb(0x08, 0x05, 0x0F);
+const PANEL: Color32 = Color32::from_rgb(0x06, 0x06, 0x08);
 /// The home page's ground (the wordmark is see-through, the art fades into it).
 const HERO_BG: Color32 = BG;
-const CARD: Color32 = Color32::from_rgb(0x19, 0x11, 0x27);
-const CARD_HI: Color32 = Color32::from_rgb(0x24, 0x18, 0x36);
-const BORDER: Color32 = Color32::from_rgb(0x31, 0x23, 0x47);
-const TEXT: Color32 = Color32::from_rgb(0xFF, 0xF5, 0xF0);
-const MUTED: Color32 = Color32::from_rgb(0xB0, 0xA2, 0xC2);
+const CARD: Color32 = Color32::from_rgb(0x15, 0x15, 0x1A);
+const CARD_HI: Color32 = Color32::from_rgb(0x1F, 0x1F, 0x25);
+const BORDER: Color32 = Color32::from_rgb(0x2A, 0x2A, 0x31);
+const TEXT: Color32 = Color32::from_rgb(0xFA, 0xFA, 0xFA);
+const MUTED: Color32 = Color32::from_rgb(0xA1, 0xA1, 0xAA);
 /// Group labels and the quietest text.
-const FAINT: Color32 = Color32::from_rgb(0x6E, 0x61, 0x86);
+const FAINT: Color32 = Color32::from_rgb(0x71, 0x71, 0x7A);
 /// GTA VI pink: what is on, the middle of the main action's sunset.
-const ACCENT: Color32 = Color32::from_rgb(0xF2, 0x3F, 0x8C);
-const ACCENT_DIM: Color32 = Color32::from_rgb(0x43, 0x15, 0x3A);
+const ACCENT: Color32 = Color32::from_rgb(0xE9, 0x40, 0x8F);
+const ACCENT_DIM: Color32 = Color32::from_rgb(0x3B, 0x12, 0x29);
 const ON_ACCENT: Color32 = Color32::WHITE;
 /// Accent text on dark (information, live settings): sunset peach.
-const CYAN: Color32 = Color32::from_rgb(0xFF, 0xA9, 0x7E);
+const CYAN: Color32 = Color32::from_rgb(0xF0, 0x8C, 0xC0);
 /// Sunset orange: the gradients' warm end; settings that wait for a restart.
 const SUNSET: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x3D);
 /// The VI logo's top (gold) and bottom (violet).
@@ -49,6 +49,11 @@ const VIOLET: Color32 = Color32::from_rgb(0x9A, 0x4D, 0xE0);
 const GOOD: Color32 = Color32::from_rgb(0x4A, 0xDE, 0x80);
 const WARN: Color32 = Color32::from_rgb(0xFF, 0xB8, 0x4D);
 const ERR: Color32 = Color32::from_rgb(0xFF, 0x55, 0x6B);
+/// A row under the pointer, and the edge of a raised control.
+const HOVER: Color32 = Color32::from_rgb(0x14, 0x14, 0x19);
+const EDGE: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x43);
+/// The corners of buttons, rows and fields (cards take a little more).
+const R: u8 = 10;
 /// Headings in Segoe UI Semibold, large titles and the nav in Segoe UI Bold,
 /// the wordmark's script word in Segoe Script (each falls back to the text face).
 const HEAD: &str = "head";
@@ -218,9 +223,36 @@ struct App {
     logo: Option<egui::TextureHandle>,
     /// The home page's art (a beach at dusk).
     backdrop: Option<egui::TextureHandle>,
+    /// The page last shown and when it came (its content fades and slides in).
+    tab_shown: Tab,
+    tab_since: f64,
+    /// What the sidebar's search box holds (profiles whose name has it are listed).
+    profile_filter: String,
+}
+
+/// `--reopen-after <pid>`: this copy has no window; it waits for the game,
+/// then opens the launcher again.
+const REOPEN_AFTER: &str = "--reopen-after";
+/// `--game-exited <code>`: the launcher was opened again after the game ended
+/// with that code.
+const GAME_EXITED: &str = "--game-exited";
+
+/// The value after `flag` on the command line.
+fn arg_after(flag: &str) -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == flag {
+            return args.next();
+        }
+    }
+    None
 }
 
 fn main() -> eframe::Result {
+    if let Some(pid) = arg_after(REOPEN_AFTER).and_then(|p| p.parse::<u32>().ok()) {
+        reopen_after(pid);
+        return Ok(());
+    }
     let mut viewport = egui::ViewportBuilder::default();
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")) {
         viewport = viewport.with_icon(icon);
@@ -282,6 +314,13 @@ impl App {
             });
         }
         let profiles = settings::load_profiles(&settings_path.with_file_name("profiller.json"));
+        // A look for a design review (VICTORY_LAUNCHER_SHOT) writes nothing of
+        // the user's: its saves go to a scratch file.
+        let settings_path = if std::env::var_os("VICTORY_LAUNCHER_SHOT").is_some() {
+            std::env::temp_dir().join("vl-review").join("victory-launcher.json")
+        } else {
+            settings_path
+        };
         let (tx, rx) = channel();
         // (VICTORY_LAUNCHER_MENU_PREVIEW=<seconds>: an F1 line as the game sends one, that
         // late, to see the menu come up over a minimized launcher.)
@@ -300,7 +339,7 @@ impl App {
             let ctx = cc.egui_ctx.clone();
             news::fetch(news_shared.clone(), move || ctx.request_repaint());
         }
-        App {
+        let mut app = App {
             saved: s.clone(),
             art_loaded: false,
             news: news_shared,
@@ -330,7 +369,25 @@ impl App {
             last_settings: Tab::Graphics,
             logo: None,
             backdrop: None,
-        }
+            tab_shown: init_tab,
+            tab_since: 0.0,
+            profile_filter: String::new(),
+        };
+        app.report_game_exit();
+        app
+    }
+
+    /// Opened again after the game ended (`--game-exited <code>`): how it ended.
+    fn report_game_exit(&mut self) {
+        let Some(code) = arg_after(GAME_EXITED).and_then(|c| c.parse::<u32>().ok()) else { return };
+        let t = i18n::strings(self.s.language);
+        let msg = if code == 0 {
+            format!("✔ {} kapandı", t.task_play)
+        } else {
+            format!("✖ {}: 0x{code:08X}{}", t.task_play, exit_reason(code))
+        };
+        self.status = msg.clone();
+        self.push(Stream::Launcher, msg);
     }
 
     fn sync_fonts(&mut self, ctx: &egui::Context) {
@@ -553,6 +610,15 @@ impl App {
             match runner::spawn_detached(&emu, &args, &env, file) {
                 Ok(child) => {
                     set_priority(&child, &self.s);
+                    if self.s.reopen_after_game {
+                        // A windowless copy of the launcher waits for the game.
+                        if let Ok(me) = std::env::current_exe() {
+                            let _ = std::process::Command::new(me)
+                                .args([REOPEN_AFTER, &child.id().to_string()])
+                                .current_dir(&self.launcher_dir)
+                                .spawn();
+                        }
+                    }
                     let _ = self.s.save(&self.settings_path);
                     self.saved = self.s.clone();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -646,14 +712,7 @@ impl App {
                 Some(0) => format!("✔ {tl} ({}:{:02})", secs / 60, secs % 60),
                 Some(c) => {
                     let hex = c as u32;
-                    let why = match hex {
-                        0xC000_0005 => " — access violation (crash)",
-                        0xC000_0409 => " — stack buffer / fastfail",
-                        0xC000_00FD => " — stack overflow",
-                        0xC000_0017 | 0xC000_009A => " — out of memory",
-                        _ => "",
-                    };
-                    format!("✖ {tl}: 0x{hex:08X}{why}")
+                    format!("✖ {tl}: 0x{hex:08X}{}", exit_reason(hex))
                 }
                 None => format!("■ {tl}"),
             };
@@ -717,6 +776,8 @@ impl eframe::App for App {
             }
         }
 
+        shot_for_review(&ctx);
+
         if self.s != self.saved {
             // Live settings (the controls file) reach a running game at once.
             if self.running.is_some() && self.s.foxhound {
@@ -740,6 +801,27 @@ impl eframe::App for App {
     }
 }
 
+/// (VICTORY_LAUNCHER_SHOT=<file.ppm>: two seconds after start the window is
+/// saved there as a PPM picture and the launcher closes, to look at a design.)
+fn shot_for_review(ctx: &egui::Context) {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Ok(path) = std::env::var("VICTORY_LAUNCHER_SHOT") else { return };
+    if ctx.input(|i| i.time) > 2.0 && !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let c = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            let [w, h] = image.size;
+            let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+            for p in &image.pixels {
+                out.extend_from_slice(&[p.r(), p.g(), p.b()]);
+            }
+            let _ = std::fs::write(&path, out);
+            c.send_viewport_cmd(egui::ViewportCommand::Close);
+            c.request_repaint();
+        });
+    }
+    ctx.request_repaint();
+}
+
 /// `s` with what a running game takes at once (keyboard, mouse, priority)
 /// and the profile's name as in `like`.
 fn without_live(s: &Settings, like: &Settings) -> Settings {
@@ -754,6 +836,7 @@ fn without_live(s: &Settings, like: &Settings) -> Settings {
     a.simple_mode = like.simple_mode;
     a.language = like.language;
     a.close_on_launch = like.close_on_launch;
+    a.reopen_after_game = like.reopen_after_game;
     a
 }
 
@@ -981,7 +1064,7 @@ impl App {
         let more = egui::Button::new(RichText::new("⋮").size(22.0).color(TEXT))
             .fill(Color32::from_rgba_unmultiplied(0x24, 0x18, 0x36, 230))
             .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(R))
             .min_size(Vec2::new(40.0, 46.0));
         let _ = egui::containers::menu::MenuButton::from_button(more).ui(ui, |ui| {
             ui.set_min_width(220.0);
@@ -1028,6 +1111,10 @@ impl App {
         ui.add_space(22.0);
 
         let settings = self.tab.page() == Page::Settings;
+        if !settings {
+            search_box(ui, &mut self.profile_filter, t.tab_profiles);
+            ui.add_space(6.0);
+        }
         group_label(ui, if settings { settings_word(self.s.language) } else { t.tab_profiles });
         // The list scrolls; the foot keeps its place.
         let playing = self.running.as_ref().is_some_and(|r| r.task == Task::Play);
@@ -1108,7 +1195,12 @@ impl App {
         let mut picked_saved: Option<usize> = None;
         let mut picked_preset: Option<Profile> = None;
         const TINTS: [Color32; 4] = [ACCENT, GOLD, SUNSET, VIOLET];
+        let needle = self.profile_filter.trim().to_lowercase();
+        let shown = |name: &str| needle.is_empty() || name.to_lowercase().contains(&needle);
         for (i, sp) in self.profiles.iter().enumerate() {
+            if !shown(&sp.name) {
+                continue;
+            }
             let active = self.s.active_saved == sp.name;
             let sub = if active { t.in_use } else { t.saved_profiles };
             if profile_row(ui, active, &sp.name, sub, TINTS[(i + 1) % 4]).clicked() {
@@ -1116,6 +1208,9 @@ impl App {
             }
         }
         for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto].into_iter().enumerate() {
+            if !shown(profile_title(p, t)) {
+                continue;
+            }
             let active = self.s.active_saved.is_empty() && self.s.profile == p;
             let sub = if active { t.in_use } else { t.ready_profiles };
             if profile_row(ui, active, profile_title(p, t), sub, TINTS[i % 4]).on_hover_text(p.blurb()).clicked() {
@@ -1146,23 +1241,14 @@ impl App {
         let mut x = bar.right() - 48.0;
         for &(page, label) in pages.iter().rev() {
             let text = label.to_uppercase();
-            let galley = tracked_galley(ui.painter(), &text, display(15.0), TEXT, 1.6);
+            let galley = tracked_galley(ui.painter(), &text, display(15.0), Color32::PLACEHOLDER, 1.6);
             let rect = egui::Align2::RIGHT_CENTER.anchor_size(egui::pos2(x, y), galley.size());
             let resp = ui
                 .interact(rect.expand2(Vec2::new(10.0, 12.0)), ui.scope_id().with(("page_link", page as u8)), egui::Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let col = if page == here {
-                TEXT
-            } else if resp.hovered() {
-                TEXT.gamma_multiply(0.85)
-            } else {
-                MUTED
-            };
-            if page == here {
-                // The current page underlined in the sunset.
-                let line = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() + 6.0), egui::pos2(rect.right(), rect.bottom() + 8.0));
-                hgradient(ui.painter(), line, SUNSET, ACCENT);
-            }
+            // The current page white, the others grey, brightening under the pointer.
+            let lit = ui.ctx().animate_bool_with_time(resp.id.with("lit"), page == here || resp.hovered(), 0.15);
+            let col = lerp(MUTED.gamma_multiply(0.85), TEXT, if page == here { 1.0 } else { lit * 0.8 });
             ui.painter().galley(rect.min, galley, col);
             if resp.clicked() {
                 self.tab = match page {
@@ -1284,7 +1370,20 @@ impl App {
             ui.painter().hline(body.x_range(), body.top(), Stroke::new(1.0, BORDER));
         }
         let pad = Margin { left: 48, right: 48, top: 26, bottom: 40 };
-        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+        // A new page fades in and slides up a little (ease-out, 0.28 s).
+        let now = ui.input(|i| i.time);
+        if self.tab_shown != tab {
+            self.tab_shown = tab;
+            self.tab_since = now;
+        }
+        let k = ((now - self.tab_since) / 0.28).clamp(0.0, 1.0) as f32;
+        let ease = 1.0 - (1.0 - k).powi(3);
+        if k < 1.0 {
+            ctx.request_repaint();
+        }
+        let moving = egui::Rect::from_min_max(body.min + Vec2::new(0.0, 16.0 * (1.0 - ease)), body.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(moving), |ui| {
+            ui.multiply_opacity(ease);
             if tab == Tab::Log {
                 egui::Frame::new().inner_margin(Margin { bottom: 16, ..pad }).show(ui, |ui| {
                     page_title(ui, tab.label(t), tab.blurb(t));
@@ -1569,6 +1668,24 @@ impl App {
         ui.add_space(12.0);
     }
 
+    fn launcher_behavior_toggles(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = toggle_row(
+            ui,
+            "Oyun açılınca launcher'ı kapat",
+            "Oyun başladığında arka planda kaynak harcamamak için launcher otomatik kapanır.",
+            &mut self.s.close_on_launch,
+        );
+        if self.s.close_on_launch {
+            changed |= toggle_row(
+                ui,
+                "Oyun kapanınca launcher'ı yeniden aç",
+                "Oyundan çıkınca ya da oyun çökünce launcher kendiliğinden geri gelir; çöktüyse hata kodunu gösterir.",
+                &mut self.s.reopen_after_game,
+            );
+        }
+        changed
+    }
+
     fn home_details(&mut self, ui: &mut egui::Ui) {
         let t = i18n::strings(self.s.language);
         let simple = self.s.simple_mode;
@@ -1664,12 +1781,7 @@ impl App {
                     note(ui, MUTED, t.console_hint);
                 }
                 ui.add_space(6.0);
-                toggle_row(
-                    ui,
-                    "Oyun açılınca launcher'ı kapat",
-                    "Oyun başladığında arka planda kaynak harcamamak için launcher otomatik kapanır.",
-                    &mut self.s.close_on_launch,
-                );
+                let _ = self.launcher_behavior_toggles(ui);
                 let emu = self.s.emulator(&self.launcher_dir);
                 if !simple || !emu.exists() {
                     ui.add_space(10.0);
@@ -1778,6 +1890,10 @@ impl App {
         let t = i18n::strings(self.s.language);
         let mut changed = false;
         if tab == Tab::Performance {
+
+        section(ui, "Başlatıcı", |ui| {
+            let _ = self.launcher_behavior_toggles(ui);
+        });
 
         section(ui, "İşlemci", |ui| {
             row(
@@ -2106,6 +2222,27 @@ impl App {
                     "Ağaç ve yaprak çizimlerini atlar (VICTORY_NO_TREES=1).",
                     &mut self.s.no_trees,
                 );
+                changed |= toggle_row(
+                    ui,
+                    "Gölgeleri kapat (FPS artışı)",
+                    "Gölge çizimlerini atlar, atlası 512 px ve tek kaskada düşürür (VICTORY_NO_SHADOWS=1).",
+                    &mut self.s.no_shadows,
+                );
+                changed |= toggle_row(
+                    ui,
+                    "Yansımaları kapat (FPS artışı)",
+                    "Ayna ikinci çizimlerini, yansıma GBuffer ve ekran-uzayı yansımalarını (SSR) atlar (VICTORY_NO_REFLECTIONS=1).",
+                    &mut self.s.no_reflections,
+                );
+                changed |= toggle_row(
+                    ui,
+                    "Trafik ve uzak araç yükünü azalt",
+                    "Uzak trafik ışıklarını atlar, araç LOD'unu (+3.5) agresifleştirir ve alt sistem iterasyon bütçesini düşürür (VICTORY_ITER_TIER=0).",
+                    &mut self.s.low_traffic,
+                );
+            });
+            section(ui, "Başlatıcı", |ui| {
+                let _ = self.launcher_behavior_toggles(ui);
             });
         } else {
         section(ui, t.sec_upscale, |ui| {
@@ -2224,7 +2361,7 @@ impl App {
                 changed = true;
             }
             if lod_on {
-                changed |= slider_row(ui, "LOD ölçeği", "VICTORY_LOD_SCALE (0.20 – 0.50)", &mut self.s.lod_scale, 0.20..=0.50);
+                changed |= slider_row(ui, "LOD ölçeği", "VICTORY_LOD_SCALE (0.05 – 0.50)", &mut self.s.lod_scale, 0.05..=0.50);
             }
             let mut cull_on = self.s.small_cull >= 0.25;
             if toggle_row(
@@ -2237,14 +2374,14 @@ impl App {
                 changed = true;
             }
             if cull_on {
-                changed |= slider_row(ui, "Küçük nesne eleme", "VICTORY_SMALL_CULL (1.0 – 4.5)", &mut self.s.small_cull, 1.0..=4.5);
+                changed |= slider_row(ui, "Küçük nesne eleme", "VICTORY_SMALL_CULL (1.0 – 12.0)", &mut self.s.small_cull, 1.0..=12.0);
             }
             changed |= slider_row(
                 ui,
                 "Araç LOD kaydırma",
-                "0.0 = oyunun kendi; +0.5 önerilen, +1.0 performans (VICTORY_VEHICLE_LOD_BIAS).",
+                "0.0 = oyunun kendi; +0.5 önerilen, +1.0 performans, +3.5 en düşük araç detayı (VICTORY_VEHICLE_LOD_BIAS).",
                 &mut self.s.vehicle_lod_bias,
-                0.0..=2.0,
+                0.0..=4.0,
             );
             row(
                 ui,
@@ -2261,6 +2398,7 @@ impl App {
                                 ("1280", "1280 px (önerilen)"),
                                 ("1024", "1024 px (düşük)"),
                                 ("768", "768 px (çok düşük)"),
+                                ("512", "512 px (en düşük)"),
                             ] {
                                 changed |= ui.selectable_value(&mut self.s.low_shadows, v.to_string(), l).changed();
                             }
@@ -2279,6 +2417,27 @@ impl App {
                 "Ağaç ve yaprak çizimlerini atlar (VICTORY_NO_TREES=1).",
                 &mut self.s.no_trees,
             );
+            changed |= toggle_row(
+                ui,
+                "Gölgeleri kapat (FPS artışı)",
+                "Gölge çizimlerini atlar, atlası 512 px ve tek kaskada düşürür (VICTORY_NO_SHADOWS=1).",
+                &mut self.s.no_shadows,
+            );
+            changed |= toggle_row(
+                ui,
+                "Yansımaları kapat (FPS artışı)",
+                "Ayna ikinci çizimlerini, yansıma GBuffer ve ekran-uzayı yansımalarını (SSR) atlar (VICTORY_NO_REFLECTIONS=1).",
+                &mut self.s.no_reflections,
+            );
+            changed |= toggle_row(
+                ui,
+                "Trafik ve uzak araç yükünü azalt",
+                "Uzak trafik ışıklarını atlar, araç LOD'unu (+3.5) agresifleştirir ve alt sistem iterasyon bütçesini düşürür (VICTORY_ITER_TIER=0).",
+                &mut self.s.low_traffic,
+            );
+        });
+        section(ui, "Başlatıcı", |ui| {
+            let _ = self.launcher_behavior_toggles(ui);
         });
         }
 
@@ -2356,7 +2515,7 @@ impl App {
         egui::Frame::new()
             .fill(Color32::from_rgb(0x0A, 0x0C, 0x0F))
             .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(R))
             .inner_margin(Margin::same(10))
             .show(ui, |ui| {
                 if self.log.is_empty() {
@@ -2600,16 +2759,56 @@ fn side_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     let tile = egui::Rect::from_min_max(egui::pos2(rect.left() + 10.0, rect.top() + 2.0), egui::pos2(rect.right() - 10.0, rect.bottom() - 2.0));
-    if selected {
-        p.rect_filled(tile, CornerRadius::same(8), CARD_HI);
-        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 11.0), egui::pos2(rect.left() + 3.0, rect.bottom() - 11.0));
+    row_tile(ui, &resp, tile, selected);
+    let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), selected, 0.2);
+    if sel > 0.0 {
+        // The pink bar at the edge grows from the middle.
+        let half = (rect.height() / 2.0 - 11.0) * sel;
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.center().y - half), egui::pos2(rect.left() + 3.0, rect.center().y + half));
         p.rect_filled(bar, CornerRadius { nw: 0, sw: 0, ne: 2, se: 2 }, ACCENT);
-    } else if resp.hovered() {
-        p.rect_filled(tile, CornerRadius::same(8), Color32::from_rgb(0x16, 0x0E, 0x22));
     }
     let (font, col) = if selected { (head(14.5), TEXT) } else { (FontId::proportional(14.5), TEXT.gamma_multiply(0.7)) };
     p.text(egui::pos2(rect.left() + 22.0, rect.center().y), egui::Align2::LEFT_CENTER, label, font, col);
     resp
+}
+
+/// The sidebar's search box: a rounded field with a magnifier, its edge
+/// turning pink while it is typed into.
+fn search_box(ui: &mut egui::Ui, text: &mut String, what: &str) {
+    let width = ui.available_width() - 20.0;
+    let (outer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), egui::Sense::hover());
+    let field = egui::Rect::from_center_size(outer.center(), Vec2::new(width, 38.0));
+    let id = ui.scope_id().with("search_box");
+    let focus = ui.ctx().animate_bool_with_time(id, ui.memory(|m| m.has_focus(ui.scope_id().with("search_edit"))), 0.15);
+    let p = ui.painter();
+    p.rect_filled(field, CornerRadius::same(R), CARD);
+    p.rect_stroke(field, CornerRadius::same(R), Stroke::new(1.0, lerp(BORDER, ACCENT, focus)), egui::StrokeKind::Inside);
+    // The magnifier: a ring and its handle.
+    let c = egui::pos2(field.left() + 18.0, field.center().y - 1.0);
+    let ink = Stroke::new(1.5, lerp(FAINT, TEXT, focus));
+    p.circle_stroke(c, 5.0, ink);
+    p.line_segment([c + Vec2::splat(3.6), c + Vec2::splat(7.5)], ink);
+    let edit = egui::Rect::from_min_max(egui::pos2(field.left() + 36.0, field.top()), egui::pos2(field.right() - 10.0, field.bottom()));
+    ui.put(
+        edit,
+        egui::TextEdit::singleline(text)
+            .id(ui.scope_id().with("search_edit"))
+            .frame(egui::Frame::NONE)
+            .hint_text(RichText::new(format!("{what}…")).color(FAINT))
+            .font(FontId::proportional(14.0))
+            .align(egui::Align2::LEFT_CENTER),
+    );
+}
+
+/// The tile behind a sidebar row: fades in under the pointer, and to the
+/// selected shade when chosen.
+fn row_tile(ui: &egui::Ui, resp: &egui::Response, tile: egui::Rect, selected: bool) {
+    let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
+    let sel = ui.ctx().animate_bool_with_time(resp.id.with("tile"), selected, 0.2);
+    let fill = lerp(lerp(PANEL, HOVER, hover), CARD_HI, sel);
+    if fill != PANEL {
+        ui.painter().rect_filled(tile, CornerRadius::same(R), fill);
+    }
 }
 
 /// A profile in the sidebar's list: a lettered tile, its name and a line under it.
@@ -2618,14 +2817,10 @@ fn profile_row(ui: &mut egui::Ui, selected: bool, name: &str, sub: &str, tint: C
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     let tile = egui::Rect::from_min_max(egui::pos2(rect.left() + 10.0, rect.top() + 4.0), egui::pos2(rect.right() - 10.0, rect.bottom() - 4.0));
-    if selected {
-        p.rect_filled(tile, CornerRadius::same(8), CARD_HI);
-    } else if resp.hovered() {
-        p.rect_filled(tile, CornerRadius::same(8), Color32::from_rgb(0x16, 0x0E, 0x22));
-    }
+    row_tile(ui, &resp, tile, selected);
     let avatar = egui::Rect::from_min_size(egui::pos2(rect.left() + 22.0, rect.center().y - 16.0), Vec2::splat(32.0));
-    p.rect_filled(avatar, CornerRadius::same(8), tint.gamma_multiply(0.22));
-    p.rect_stroke(avatar, CornerRadius::same(8), Stroke::new(1.0, tint.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    p.rect_filled(avatar, CornerRadius::same(R), tint.gamma_multiply(0.22));
+    p.rect_stroke(avatar, CornerRadius::same(R), Stroke::new(1.0, tint.gamma_multiply(0.7)), egui::StrokeKind::Inside);
     let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     p.text(avatar.center(), egui::Align2::CENTER_CENTER, initial, display(15.0), tint);
     let x = avatar.right() + 12.0;
@@ -2730,55 +2925,19 @@ fn pink_button(ui: &mut egui::Ui, label: &str, enabled: bool, size: Vec2, col: C
     let hot = ui.ctx().animate_bool_responsive(resp.id, enabled && resp.hovered());
     let rect = if resp.is_pointer_button_down_on() { rect.translate(Vec2::new(0.0, 1.0)) } else { rect };
     let p = ui.painter();
-    if enabled && col == ACCENT {
-        // The VI logo's sunset, left to right: orange, pink, violet.
-        let lift = |c: Color32| lerp(c, Color32::WHITE, 0.12 * hot);
-        sunset_fill(p, rect, 8.0, &[(0.0, lift(SUNSET)), (0.55, lift(ACCENT)), (1.0, lift(VIOLET))]);
-    } else {
-        let fill = if enabled { lerp(col, Color32::WHITE, 0.10 * hot) } else { lerp(CARD_HI, col, 0.25) };
-        p.rect_filled(rect, CornerRadius::same(8), fill);
+    if enabled {
+        // A soft glow that grows under the pointer.
+        for (grow, alpha) in [(10.0, 0.05), (6.0, 0.08), (3.0, 0.12)] {
+            let a = alpha * (0.35 + 0.65 * hot);
+            p.rect_filled(rect.expand(grow * (0.6 + 0.4 * hot)), CornerRadius::same(R + grow as u8), col.gamma_multiply(a));
+        }
     }
+    let fill = if enabled { lerp(col, Color32::WHITE, 0.12 * hot) } else { lerp(CARD_HI, col, 0.25) };
+    p.rect_filled(rect, CornerRadius::same(R), fill);
     let text_col = if enabled { ON_ACCENT } else { MUTED };
     let galley = tracked_galley(p, label, display((size.y * 0.36).clamp(13.0, 17.0)), text_col, 1.4);
     p.galley(rect.center() - galley.size() / 2.0, galley, text_col);
     resp
-}
-
-/// A rounded rectangle filled left to right through `stops` (0..1).
-fn sunset_fill(p: &egui::Painter, rect: egui::Rect, radius: f32, stops: &[(f32, Color32)]) {
-    let at = |x: f32| {
-        let t = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-        let i = stops.windows(2).position(|w| t <= w[1].0).unwrap_or(stops.len() - 2);
-        let ((t0, c0), (t1, c1)) = (stops[i], stops[i + 1]);
-        lerp(c0, c1, ((t - t0) / (t1 - t0).max(1e-6)).clamp(0.0, 1.0))
-    };
-    // The outline: four quarter circles.
-    let r = radius.min(rect.height() / 2.0);
-    let mut outline = Vec::new();
-    for (c, a0) in [
-        (egui::pos2(rect.right() - r, rect.top() + r), -90.0f32),
-        (egui::pos2(rect.right() - r, rect.bottom() - r), 0.0),
-        (egui::pos2(rect.left() + r, rect.bottom() - r), 90.0),
-        (egui::pos2(rect.left() + r, rect.top() + r), 180.0),
-    ] {
-        for k in 0..=6 {
-            let a = (a0 + 15.0 * k as f32).to_radians();
-            outline.push(c + Vec2::new(a.cos(), a.sin()) * r);
-        }
-    }
-    // A fan from the middle, each corner coloured by where it lies.
-    let mut m = egui::Mesh::default();
-    m.colored_vertex(rect.center(), at(rect.center().x));
-    for pt in &outline {
-        m.colored_vertex(*pt, at(pt.x));
-    }
-    let n = outline.len() as u32;
-    for i in 0..n {
-        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-    }
-    p.add(egui::Shape::mesh(m));
-    // A soft edge (the fan itself is not smoothed).
-    p.add(egui::Shape::closed_line(outline, Stroke::new(1.0, at(rect.center().x).gamma_multiply(0.6))));
 }
 
 /// The in-game menu's big action (kept for its call): a pink button.
@@ -2792,7 +2951,7 @@ fn quiet(label: &str, col: Color32, width: f32) -> egui::Button<'static> {
     egui::Button::new(RichText::new(label).font(head(14.0)).color(text))
         .fill(CARD_HI)
         .stroke(Stroke::new(1.0, if col == ERR { ERR.gamma_multiply(0.5) } else { BORDER }))
-        .corner_radius(CornerRadius::same(8))
+        .corner_radius(CornerRadius::same(R))
         .min_size(Vec2::new(width, 36.0))
 }
 
@@ -2886,7 +3045,8 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(11), lerp(Color32::from_rgb(0x41, 0x30, 0x5C), ACCENT, t));
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered(), 0.12);
+    p.rect_filled(rect, CornerRadius::same(11), lerp(lerp(EDGE, MUTED.gamma_multiply(0.6), hot * 0.4), ACCENT, t));
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
     p.circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -3072,21 +3232,21 @@ fn setup_style(ctx: &egui::Context, include_cjk: bool) {
     apply_fonts(ctx, include_cjk);
 
     let mut v = egui::Visuals::dark();
-    let hover = Color32::from_rgb(0x2D, 0x20, 0x43);
-    let edge = Color32::from_rgb(0x41, 0x30, 0x5C);
+    let hover = Color32::from_rgb(0x26, 0x26, 0x2D);
+    let edge = EDGE;
     v.panel_fill = BG;
-    v.window_fill = Color32::from_rgb(0x17, 0x10, 0x25);
+    v.window_fill = CARD;
     v.window_stroke = Stroke::new(1.0, BORDER);
     v.window_corner_radius = CornerRadius::same(10);
-    v.menu_corner_radius = CornerRadius::same(8);
-    v.extreme_bg_color = Color32::from_rgb(0x0A, 0x06, 0x12);
+    v.menu_corner_radius = CornerRadius::same(R);
+    v.extreme_bg_color = Color32::from_rgb(0x09, 0x09, 0x0C);
     v.faint_bg_color = CARD;
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = ACCENT_DIM;
     v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.hyperlink_color = CYAN;
     for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.corner_radius = CornerRadius::same(8);
+        w.corner_radius = CornerRadius::same(R);
     }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.inactive.bg_fill = CARD_HI;
@@ -3120,7 +3280,7 @@ fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, mine: T, label: 
     let b = egui::Button::new(RichText::new(label).font(head(14.0)).color(if sel { TEXT } else { MUTED }))
         .fill(if sel { ACCENT_DIM } else { Color32::TRANSPARENT })
         .stroke(Stroke::new(if sel { 1.5 } else { 1.0 }, if sel { ACCENT } else { BORDER }))
-        .corner_radius(CornerRadius::same(8))
+        .corner_radius(CornerRadius::same(R))
         .min_size(Vec2::new(88.0, 34.0))
         .wrap_mode(egui::TextWrapMode::Extend);
     let picked = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !sel;
@@ -3134,8 +3294,8 @@ fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, mine: T, label: 
 fn compact_mode_pill(ui: &mut egui::Ui, label: &str, selected: bool, width: f32) -> egui::Response {
     let b = egui::Button::new(RichText::new(label).font(head(13.0)).color(if selected { TEXT } else { MUTED }))
         .fill(if selected { CARD_HI } else { Color32::TRANSPARENT })
-        .stroke(Stroke::new(1.0, if selected { Color32::from_rgb(0x41, 0x30, 0x5C) } else { BORDER }))
-        .corner_radius(CornerRadius::same(7))
+        .stroke(Stroke::new(1.0, if selected { EDGE } else { BORDER }))
+        .corner_radius(CornerRadius::same(R))
         .min_size(Vec2::new(width, 28.0));
     ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -3185,6 +3345,65 @@ fn set_priority(child: &std::process::Child, s: &Settings) {
     };
     // SAFETY: the handle of a process we started and still hold.
     unsafe { SetPriorityClass(child.as_raw_handle(), class) };
+}
+
+/// What a process's exit code says, for the status line.
+fn exit_reason(code: u32) -> &'static str {
+    match code {
+        0xC000_0005 => " — access violation (crash)",
+        0xC000_0409 => " — stack buffer / fastfail",
+        0xC000_00FD => " — stack overflow",
+        0xC000_0017 | 0xC000_009A => " — out of memory",
+        _ => "",
+    }
+}
+
+/// The windowless copy (`--reopen-after <pid>`): waits for the game to end,
+/// then opens the launcher again with the game's exit code, unless a
+/// launcher window is already open.
+fn reopen_after(pid: u32) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn WaitForSingleObject(handle: *mut std::ffi::c_void, ms: u32) -> u32;
+        fn GetExitCodeProcess(handle: *mut std::ffi::c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
+    }
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const INFINITE: u32 = u32::MAX;
+    // SAFETY: plain calls; the handle is ours until closed here.
+    let code = unsafe {
+        let h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            // (Already gone: nothing to wait for, no code to tell.)
+            None
+        } else {
+            WaitForSingleObject(h, INFINITE);
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(h, &mut code) != 0;
+            CloseHandle(h);
+            ok.then_some(code)
+        }
+    };
+    let title: Vec<u16> = APP_TITLE.encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated title.
+    if !unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) }.is_null() {
+        return;
+    }
+    let Ok(me) = std::env::current_exe() else { return };
+    let mut cmd = std::process::Command::new(&me);
+    if let Some(code) = code {
+        cmd.args([GAME_EXITED, &code.to_string()]);
+    }
+    if let Some(dir) = me.parent() {
+        cmd.current_dir(dir);
+    }
+    let _ = cmd.spawn();
 }
 
 /// Brings the launcher's own window up (restored, in front) or down

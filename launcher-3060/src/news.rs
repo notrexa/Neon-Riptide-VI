@@ -7,7 +7,7 @@ use crate::hw::CREATE_NO_WINDOW;
 use std::os::windows::process::CommandExt;
 use std::sync::{Arc, Mutex};
 
-pub const REPO: &str = "notrexa/Neon-Riptide-VI";
+pub const REPO: &str = "notrexa/Riptide";
 pub const BRANCH: &str = "v4";
 
 pub fn repo_url() -> String {

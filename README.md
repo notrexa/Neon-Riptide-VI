@@ -119,8 +119,8 @@ These belong to their authors and are not part of VI Riptide. Put the DLLs **nex
 Needs the Rust toolchain from `rust-toolchain.toml` and the MSVC C++ Build Tools.
 
 ```powershell
-git clone -b v4 https://github.com/notrexa/Neon-Riptide-VI.git
-cd Neon-Riptide-VI
+git clone -b v4 https://github.com/notrexa/Riptide.git
+cd Riptide
 
 # The compatibility layer (victory.exe)
 cargo build --release --locked -p victory --target-dir target/dist

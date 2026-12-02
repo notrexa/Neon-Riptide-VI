@@ -119,8 +119,8 @@ Bunlar kendi yazarlarına aittir, VI Riptide'ın parçası değildir. DLL'leri *
 `rust-toolchain.toml`'daki Rust sürümü ve MSVC C++ Build Tools gerekir.
 
 ```powershell
-git clone -b v4 https://github.com/notrexa/Neon-Riptide-VI.git
-cd Neon-Riptide-VI
+git clone -b v4 https://github.com/notrexa/Riptide.git
+cd Riptide
 
 # Uyumluluk katmanı (victory.exe)
 cargo build --release --locked -p victory --target-dir target/dist

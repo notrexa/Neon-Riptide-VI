@@ -59,12 +59,7 @@ impl Fields {
             AddressU: address_mode(self.address[0]),
             AddressV: address_mode(self.address[1]),
             AddressW: address_mode(self.address[2]),
-            MipLODBias: if self.bias.is_nan() {
-                0.0
-            } else {
-                self.bias
-                    .clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
-            },
+            MipLODBias: mip_lod_bias(self.bias, extra_mip_bias(), self.mip, compares, reduction, min_lod, max_lod),
             MaxAnisotropy: if aniso {
                 self.anisotropy.clamp(1, 16)
             } else {
@@ -80,6 +75,27 @@ impl Fields {
             MaxLOD: max_lod,
         }
     }
+}
+
+/// Extra mipmap bias (`VICTORY_MIP_BIAS`, 0..=6) to sample lower-res mips sooner.
+fn extra_mip_bias() -> f32 {
+    static BIAS: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *BIAS.get_or_init(|| {
+        std::env::var("VICTORY_MIP_BIAS")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| v.clamp(0.0, 6.0))
+            .unwrap_or(0.0)
+    })
+}
+
+fn mip_lod_bias(base: f32, extra: f32, mip: u32, compares: bool, reduction: u32, min_lod: f32, max_lod: f32) -> f32 {
+    let mut b = if base.is_nan() { 0.0 } else { base };
+    if extra > 0.0 && mip != 0 && !compares && reduction == 0 && max_lod > min_lod {
+        b += extra;
+    }
+    b.clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
 }
 
 /// Maps a console address mode (`1..=5`) to host D3D12, falling back to `CLAMP`.
@@ -225,5 +241,12 @@ mod tests {
             ]
         );
         assert_eq!(d.ComparisonFunc, D3D12_COMPARISON_FUNC_LESS_EQUAL);
+    }
+
+    #[test]
+    fn extra_mip_bias_only_affects_plain_mipmapped_samplers() {
+        assert_eq!(mip_lod_bias(0.0, 1.5, 2, false, 0, 0.0, 12.0), 1.5);
+        assert_eq!(mip_lod_bias(0.0, 1.5, 0, false, 0, 0.0, 0.0), 0.0);
+        assert_eq!(mip_lod_bias(0.0, 1.5, 2, true, 1, 0.0, 12.0), 0.0);
     }
 }
