@@ -710,7 +710,7 @@ impl Settings {
                 self.world_dist_scale = 0.50;
                 self.vehicle_density = "low".into();
                 self.ped_density = "low".into();
-                self.extra_env = "VICTORY_CPU_AFFINITY=balance\nVICTORY_DSTORAGE_WORKERS=3\nVICTORY_BVH_STUB=1\nVICTORY_COPY_SCOPED=1".into();
+                self.extra_env = "VICTORY_CPU_AFFINITY=balance\nVICTORY_DSTORAGE_WORKERS=3\nVICTORY_BVH_STUB=1\nVICTORY_COPY_SCOPED=1\nVICTORY_MIP_BIAS=1".into();
                 self.foxhound = true;
                 let small = logical_cores <= 8;
                 self.pipeline_workers = if small { 2 } else { 0 };

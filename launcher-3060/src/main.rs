@@ -69,6 +69,8 @@ const LOG_MAX: usize = 5000;
 
 /// The launcher window's title: also how Windows calls find it (F1 menu).
 const APP_TITLE: &str = "VI Riptide";
+const APP_VERSION: &str = "4.6";
+const APP_BUILD: &str = env!("RIPTIDE_BUILD");
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -1257,7 +1259,12 @@ impl App {
                     } else {
                         "cool_fox"
                     };
-                    ui.label(RichText::new(format!("{APP_TITLE} 4.0 · {}: {layer}", t.layer_prefix)).size(12.0).color(FAINT));
+                    let ver = if APP_BUILD.is_empty() {
+                    format!("{APP_TITLE} {APP_VERSION}")
+                } else {
+                    format!("{APP_TITLE} {APP_VERSION} ({APP_BUILD})")
+                };
+                ui.label(RichText::new(format!("{ver} · {}: {layer}", t.layer_prefix)).size(12.0).color(FAINT));
                     ui.add_space(10.0);
                     let resolved = self.s.language.resolve();
                     let prev_lang = self.s.language;
