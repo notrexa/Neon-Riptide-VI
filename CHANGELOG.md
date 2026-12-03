@@ -2,6 +2,23 @@
 
 **English** · [Türkçe](GUNCELLEMELER.md)
 
+## v4.7.0 · Launcher fixes, 16 GB RAM saver & sharp Antigravity profile · 3 December 2026
+
+### Layer (`victory.exe`)
+- **`CPedPopulation` reset site length fixed** (21 bytes): the pedestrian density patch now applies (`Done`) instead of being refused.
+- **`VICTORY_BVH_STUB` and `VICTORY_COPY_SCOPED` on by default** (`=0` turns each off); the CPU affinity policy is printed once at start.
+
+### Launcher (`VIRiptide.exe`)
+- **Small-object cull and world LOD settings now take effect:** they were sent at the title's own values (cull 1.0, LOD 0.50), so nothing changed. Cull presets are 2.0 / 3.0 / 4.5 (slider 1.5–12); LOD slider 0.05–0.45. Old saved values are migrated.
+- **Traffic switch no longer overrides the vehicle LOD slider:** +3.5 bias only when the slider is left at 0.
+- **No needless shader preparation** when only the frame-generation multiple, process priority or fast-core options change.
+- **Shader preparation logs to `hazirlik-calistirma.log`**, so the previous game log is kept.
+- **Simple mode LOD preset** lights up only when the values match it exactly.
+- **DLSS frame generation** always gets the Streamline folder; English notes translated.
+- **New: "16 GB RAM tasarrufu (LITE)"** (from VIctory-LITE): smaller shadow windows and an earlier texture pass (`VICTORY_WINDOW_KB=512`, `VICTORY_WINDOW_TAILS=1`, `VICTORY_EARLY_TEXTURES_MS=100`); no shader re-preparation.
+- **Antigravity profile:** sharp visuals restored (DLSS Balanced, trees and 1024 px shadows on, no `MIP_BIAS`), 50% world LOD, 25% traffic/peds, `VICTORY_RT_POOL_LOW=1`.
+- Sidebar shows the version and git build number.
+
 ## v4.6 · Foxhound 0.8.3.5 & Mandy CPU Ports · 3 December 2026
 
 ### Layer (`victory.exe`)

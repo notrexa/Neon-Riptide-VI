@@ -69,7 +69,7 @@ const LOG_MAX: usize = 5000;
 
 /// The launcher window's title: also how Windows calls find it (F1 menu).
 const APP_TITLE: &str = "VI Riptide";
-const APP_VERSION: &str = "4.6";
+const APP_VERSION: &str = "4.7";
 const APP_BUILD: &str = env!("RIPTIDE_BUILD");
 
 #[derive(PartialEq, Clone, Copy)]

@@ -2,6 +2,23 @@
 
 [English](CHANGELOG.md) · **Türkçe**
 
+## v4.7.0 · Launcher düzeltmeleri, 16 GB RAM tasarrufu ve net Antigravity profili · 3 Aralık 2026
+
+### Katman (`victory.exe`)
+- **`CPedPopulation` sıfırlama yaması düzeltildi** (21 bayt): yaya yoğunluğu yaması artık reddedilmeden uygulanıyor (`Done`).
+- **`VICTORY_BVH_STUB` ve `VICTORY_COPY_SCOPED` varsayılan açık** (`=0` kapatır); işlemci çekirdek politikası açılışta bir kez yazılıyor.
+
+### Launcher (`VIRiptide.exe`)
+- **Uzak küçük nesne eleme ve dünya LOD ayarları artık çalışıyor:** oyunun kendi değerleri (eleme 1.0, LOD 0.50) gönderildiği için hiçbir şey değişmiyordu. Eleme hazır ayarları 2.0 / 3.0 / 4.5 (kaydırıcı 1.5–12); LOD kaydırıcısı 0.05–0.45. Eski kayıtlı değerler dönüştürülüyor.
+- **Trafik ayarı araç LOD kaydırıcısını ezmiyor:** +3.5 yalnızca kaydırıcı 0'dayken.
+- **Gereksiz shader hazırlığı yok:** kare üretimi katı, işlem önceliği ve hızlı çekirdek ayarları değişince shader hazırlığı başlamıyor.
+- **Shader hazırlığı `hazirlik-calistirma.log`'a yazıyor**, önceki oyun kaydı korunuyor.
+- **Basit moddaki LOD hazır ayarı** yalnızca değerler birebir aynıysa seçili görünüyor.
+- **DLSS kare üretimi** Streamline klasörünü her zaman alıyor; İngilizce notlar Türkçeye çevrildi.
+- **Yeni: "16 GB RAM tasarrufu (LITE)"** (VIctory-LITE'tan): daha küçük gölge pencereleri ve daha erken doku yüklemesi (`VICTORY_WINDOW_KB=512`, `VICTORY_WINDOW_TAILS=1`, `VICTORY_EARLY_TEXTURES_MS=100`); shader hazırlığı gerektirmiyor.
+- **Antigravity profili:** net görüntü geri geldi (DLSS Dengeli, ağaçlar ve 1024 px gölgeler açık, `MIP_BIAS` yok), %50 dünya LOD, %25 trafik/yaya, `VICTORY_RT_POOL_LOW=1`.
+- Kenar çubuğunda sürüm ve git derleme numarası görünüyor.
+
 ## v4.6 · Foxhound 0.8.3.5 & Mandy CPU Portları · 3 Aralık 2026
 
 ### Katman (`victory.exe`)
