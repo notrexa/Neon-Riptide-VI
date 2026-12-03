@@ -607,6 +607,33 @@ unsafe fn piece_at(
             for_pages(title, parts, |_, _| count(stat::PAGES, 1));
             return 0;
         };
+        // What differs from the reference but is in title memory already (e.g.
+        // `VICTORY_PLACED_TITLE`): skip rewriting and avoid marking a shader
+        // write for 600 frames. `VICTORY_LAND_SAME=0`: put and note as before.
+        // After ProjectLeonida/mandy b7a58349f (NotRexed), LEONIDA_LAND_SAME.
+        static LAND_SAME: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *LAND_SAME.get_or_init(|| std::env::var_os("VICTORY_LAND_SAME").is_none_or(|v| v != "0")) {
+            let mut same = true;
+            let mut there = [0u8; PAGE];
+            for_pages(title, parts, |from, n| {
+                if same && differing[(title + from) / PAGE - base] {
+                    let there = &mut there[..n];
+                    // SAFETY: the caller's: `now` is ours for the part's bytes.
+                    let card = unsafe { std::slice::from_raw_parts(now.add(from), n) };
+                    same = crate::host::read_into((title + from) as *const u8, there) && there == card;
+                }
+            });
+            if same {
+                for_pages(title, parts, |from, n| {
+                    count(stat::PAGES, 1);
+                    if differing[(title + from) / PAGE - base] {
+                        // SAFETY: the caller's: both are ours for the part's bytes.
+                        unsafe { std::ptr::copy_nonoverlapping(now.add(from), held.add(from), n) };
+                    }
+                });
+                return 0;
+            }
+        }
         let last = differing.iter().rposition(|&d| d).unwrap_or(first);
         let (from, to) = (((base + first) * PAGE).max(title), ((base + last + 1) * PAGE).min(title + end));
         let opening = std::time::Instant::now();

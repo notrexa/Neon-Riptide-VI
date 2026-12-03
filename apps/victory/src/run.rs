@@ -307,8 +307,10 @@ pub fn run(
     }
     let exe_name = exe.file_name().unwrap_or_default().to_string_lossy();
     // The title's FidelityFX calls go through ours when DLSS or frame
-    // generation is on (bound as before otherwise).
-    let interposed = victory_hle::modules::fidelityfx::Interpose { inner: &with_dlls };
+    // generation is on, and `XboxBvhBuilder.dll` calls are stubbed when
+    // `VICTORY_BVH_STUB=1` (bound as before otherwise).
+    let ffx_interposed = victory_hle::modules::fidelityfx::Interpose { inner: &with_dlls };
+    let interposed = victory_hle::modules::xboxbvh::Interpose { inner: &ffx_interposed };
     show(&exe_name, image.bind_imports(&interposed, policy)?);
     if execute {
         let size = image.info().size_of_image as usize;

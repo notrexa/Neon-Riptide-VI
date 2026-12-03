@@ -2,6 +2,16 @@
 
 **English** · [Türkçe](GUNCELLEMELER.md)
 
+## v4.6 · Foxhound 0.8.3.5 & Mandy CPU Ports · 3 December 2026
+
+### Layer (`victory.exe`)
+- **Skip unused RT BVH builder CPU work (`VICTORY_BVH_STUB=1`, from `foxhound v0.8.3.5` / PR #418):** interposes `XboxBvhBuilder.dll` and skips all 8 build/copy/rehydrate/validation calls when ray-tracing shaders are off — eliminating thousands of dropped BVH dispatches and CPU upload allocations per frame.
+- **Scoped buffer-copy invalidation (`VICTORY_COPY_SCOPED=1`, from `foxhound` PR #552 / `mandy`):** a title buffer copy or placed copy invalidates only the pre-refreshed copies whose range (or aliased pages) it actually touches, instead of flushing and re-gathering every pre-refreshed copy in the submission.
+- **Skip identical card write-back landings (`VICTORY_LAND_SAME`, default on; `=0` off, from `foxhound` PR #552 / `mandy`):** avoids rewriting title memory and marking 600-frame shader-write penalties when title memory already holds the bytes the card wrote.
+
+### Launcher (`VIRiptide.exe`)
+- **`Antigravity ayarları` profile updated:** now automatically enables `VICTORY_BVH_STUB=1` and `VICTORY_COPY_SCOPED=1` alongside 6-core CPU affinity balancing (`VICTORY_CPU_AFFINITY=balance`), 3 DirectStorage workers, `2048 MB` streaming pool, `50%` world LOD, and low traffic/ped density.
+
 ## v4.5 · Antigravity CPU/RAM & Density · 3 December 2026
 
 ### Layer

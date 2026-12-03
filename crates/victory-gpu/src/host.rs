@@ -7893,7 +7893,7 @@ impl HostList {
                         copies += 1;
                     }
                     batch.fill();
-                    batch.title_written();
+                    batch.title_written_at(dst, len);
                     // Into a heap's records: the rounds asked for earlier
                     // did not see it (`crate::heap_marks`).
                     if crate::heap_marks::on() && crate::descriptor::in_shader_heap(dst, len) {
@@ -7936,7 +7936,7 @@ impl HostList {
                     let titles = !free && p.titles(air);
                     batch.fill();
                     if free || titles {
-                        batch.title_written();
+                        batch.title_written_at(p.dst, p.len);
                     }
                     if titles {
                         static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -8343,6 +8343,26 @@ thread_local! {
     static SPARE_BATCH: std::cell::Cell<Option<Batch>> = const { std::cell::Cell::new(None) };
 }
 
+/// Whether a step that writes title memory at a known place forgets only the
+/// copies refreshed ahead whose range it may change (`VICTORY_COPY_SCOPED=1`;
+/// off unless set). After ProjectLeonida/mandy 1d22590b9 (ubiquitarianism).
+fn copy_scoped() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_COPY_SCOPED").is_some_and(|v| v == "1")) && crate::watch::once()
+}
+
+fn written_places(at: usize, len: usize) -> Option<Vec<(usize, usize)>> {
+    const MOST: usize = 256;
+    let end = at.checked_add(len)?;
+    let others = crate::inplace::shown_anywhere_else(at, end, MOST)?;
+    let mut places = Vec::with_capacity(1 + others.len());
+    join_ranges(
+        &mut places,
+        std::iter::once((at, end)).chain(others.into_iter().map(|page| (page, page.saturating_add(crate::watch::PAGE)))),
+    );
+    Some(places)
+}
+
 /// Whether the copies that a submission's shaders write are brought up to
 /// date together, on several threads, ahead of its steps
 /// (`VICTORY_REFRESH_AHEAD=0`: each before the step that gives it to them).
@@ -8696,6 +8716,30 @@ impl Batch {
         self.flush();
         self.ahead.clear();
         self.textures.clear();
+    }
+
+    /// [`Batch::title_written`] before a step that writes title memory
+    /// `[at, at + len)` and nothing else: with [`copy_scoped`] only the copies
+    /// refreshed ahead whose range that write may change are forgotten.
+    fn title_written_at(&mut self, at: usize, len: usize) {
+        if !copy_scoped() {
+            self.title_written();
+            return;
+        }
+        self.flush();
+        self.textures.clear();
+        self.forget_ahead(written_places(at, len).as_deref());
+    }
+
+    fn forget_ahead(&mut self, places: Option<&[(usize, usize)]>) {
+        let Some(places) = places else {
+            self.ahead.clear();
+            return;
+        };
+        if self.ahead.is_empty() {
+            return;
+        }
+        self.ahead.retain(|_, &mut (from, to)| !touches(places, from, to));
     }
 
     /// Before the steps of `runs` ([`refresh_front`]), a new part of the

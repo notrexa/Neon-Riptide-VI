@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.md) · **Türkçe**
 
+## v4.6 · Foxhound 0.8.3.5 & Mandy CPU Portları · 3 Aralık 2026
+
+### Katman (`victory.exe`)
+- **Boşa çalışan RT BVH kurucu CPU yükünü atlama (`VICTORY_BVH_STUB=1`, `foxhound v0.8.3.5` / PR #418):** Ray-tracing kapalıyken `XboxBvhBuilder.dll` içindeki 8 yapı kurma/kopyalama/doğrulama çağrısını atlar; kare başına binlerce atılan BVH dispatch ve CPU upload belleği ayırmasını engeller.
+- **Kapsamlı tampon kopya geçersizleştirme (`VICTORY_COPY_SCOPED=1`, `foxhound` PR #552 / `mandy`):** Oyun bir tampona yazdığında tüm önden yenilenen kopyaları sıfırlamak yerine sadece gerçekten dokunduğu adres aralığını (ve eşlenik sayfalarını) yeniler.
+- **Aynı veriyi tekrar yazmayı atlama (`VICTORY_LAND_SAME`, varsayılan açık; `=0` kapalı, `foxhound` PR #552 / `mandy`):** Ekran kartından dönen veri zaten oyun belleğinde aynıysa tekrar yazmaz ve gereksiz 600 karelik shader-yazma işareti koymaz.
+
+### Launcher (`VIRiptide.exe`)
+- **`Antigravity ayarları` profili güncellendi:** 6 çekirdek CPU dengeleyici, 3 DirectStorage işçisi, `2048 MB` streaming havuzu, `%50` dünya LOD ve düşük trafik/yaya yoğunluğuna ek olarak artık **`VICTORY_BVH_STUB=1`** ve **`VICTORY_COPY_SCOPED=1`** otomatik açık gelir.
+
 ## v4.5 · Antigravity CPU/RAM & Yoğunluk · 3 Aralık 2026
 
 ### Katman (`victory.exe`)
