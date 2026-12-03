@@ -258,7 +258,7 @@ impl Profile {
     }
     pub fn blurb(self) -> &'static str {
         match self {
-            Profile::Antigravity => "6 çekirdek CPU + 16 GB RAM için tersine mühendislik profili: Series S, 2048 MB streaming havuzu, %50 dünya LOD, %25 araç/yaya yoğunluğu, 6 çekirdek eşit dağılım (balance) ve 3 DirectStorage işçisi.",
+            Profile::Antigravity => "6 çekirdek CPU + 16 GB RAM için tersine mühendislik profili: Series S, 2048 MB streaming havuzu, 7 GB VRAM tavanı, 64 MB doku paketi, FG kapalı, %25 dünya LOD, %25 araç/yaya yoğunluğu, 6 çekirdek balance + BVH stub + copy-scoped.",
             Profile::ThisPc => "RTX 3060 / Ryzen 5 3500X / 16 GB'ta test edilen ayarlar: 960×540 iç çözünürlük, küçük doku paketleri, normal öncelik, NVIDIA için güvenli yamalar.",
             Profile::Rtx4060 => "RTX 4060 (8 GB) / i5-13400F / 32 GB için: Series S, FSR4 ile 1080p, 8 GB kartta sorun çıkaran Port 1 kapalı, işler hızlı çekirdeklerde. Henüz o sistemde denenmedi.",
             Profile::Vram4 => "4 GB belleği olan kartlar için (cool_fox'un 4 GB ayarları): Series S, 1280x720, küçük kart tamponları, Port 1 kapalı, dokular gerektikçe. Henüz denenmedi.",
@@ -700,14 +700,16 @@ impl Settings {
                 self.pipeline_no_wait = true;
                 self.ambient_constant = true;
                 self.texture_budget_mb = 0;
-                self.texture_stage_mb = 128;
+                self.texture_stage_mb = 64;
                 self.no_driver_background = true;
                 self.card_awake = false;
                 self.above_normal_priority = false;
                 self.output = "1280x720".into();
                 self.render_scale = 0.75;
+                self.framegen = FrameGen::Off;
+                self.vram_limit_gb = 7;
                 self.stream_pool_mb = 2048;
-                self.world_dist_scale = 0.50;
+                self.world_dist_scale = 0.25;
                 self.vehicle_density = "low".into();
                 self.ped_density = "low".into();
                 self.extra_env = "VICTORY_CPU_AFFINITY=balance\nVICTORY_DSTORAGE_WORKERS=3\nVICTORY_BVH_STUB=1\nVICTORY_COPY_SCOPED=1\nVICTORY_MIP_BIAS=1".into();
