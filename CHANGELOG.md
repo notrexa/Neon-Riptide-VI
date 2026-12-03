@@ -2,6 +2,11 @@
 
 **English** · [Türkçe](GUNCELLEMELER.md)
 
+## v4.7.1 · Smaller unused RT/BVH pool · 4 December 2026
+
+### Layer (`victory.exe`)
+- **Unused 250 MiB RT/BVH pool shrunk to 16 MiB** (`0x325E763`): applies only with `VICTORY_RT_POOL_LOW=1` and the BVH stub on (`VICTORY_BVH_STUB` not `0`, `VICTORY_BVH_BUILDER` not `1`); frees about 234 MiB. Stock bytes verified against `game_scarlett_master.exe` 1.0.2.1.
+
 ## v4.7.0 · Launcher fixes, 16 GB RAM saver & sharp Antigravity profile · 3 December 2026
 
 ### Layer (`victory.exe`)

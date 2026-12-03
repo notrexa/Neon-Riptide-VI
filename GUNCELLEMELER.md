@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) · **Türkçe**
 
+## v4.7.1 · Kullanılmayan RT/BVH havuzu küçültüldü · 4 Aralık 2026
+
+### Katman (`victory.exe`)
+- **Kullanılmayan 250 MiB RT/BVH havuzu 16 MiB'a indirildi** (`0x325E763`): yalnızca `VICTORY_RT_POOL_LOW=1` ve BVH stub açıkken (`VICTORY_BVH_STUB` `0` değil, `VICTORY_BVH_BUILDER` `1` değil) uygulanır; yaklaşık 234 MiB boşaltır. Orijinal baytlar `game_scarlett_master.exe` 1.0.2.1 ile doğrulandı.
+
 ## v4.7.0 · Launcher düzeltmeleri, 16 GB RAM tasarrufu ve net Antigravity profili · 3 Aralık 2026
 
 ### Katman (`victory.exe`)
