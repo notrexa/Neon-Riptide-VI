@@ -763,6 +763,24 @@ pub const RT_BVH_POOL_TIER: Site = Site {
     ],
 };
 
+/// `+0x325e763`..`+0x325e76e` (`game_scarlett_master.exe` `1.0.2.1`):
+/// `sub_14325E740` tier-0 branch still allocates `0x0FA00000` (250 MiB) for the RT/BVH pool
+/// even when ray-tracing is off (`VICTORY_BVH_STUB=1`). Shrinking to 16 MiB (`0x01000000`)
+/// reclaims 234 MiB of unused RAM/VRAM with zero visual impact.
+pub const RT_BVH_POOL_TIER0_SIZE: Site = Site {
+    at: 0x325e763,
+    what: "BVH/RT tier-0 pool size shrink (250 MiB -> 16 MiB)",
+    bytes: &[
+        0x48, 0xc7, 0x05, 0x72, 0x20, 0x1c, 0x05, 0x00, 0x00, 0xa0, 0x0f, // mov qword ptr [rip+0x51c2072], 0x0FA00000
+    ],
+};
+
+pub fn rt_bvh_pool_tier0_shrink_code() -> Vec<u8> {
+    let mut code = RT_BVH_POOL_TIER0_SIZE.bytes.to_vec();
+    code[7..11].copy_from_slice(&0x0100_0000u32.to_le_bytes()); // 16 MiB
+    code
+}
+
 /// `+0x0b94800`..`+0x0b9480b` (`game_scarlett_master.exe` `1.0.2.1`):
 /// `CVehiclePopulation` per-frame reset of random traffic multiplier `[+0x0a4a7d28] = 1.0f`.
 pub const VEH_DENSITY_RANDOM: Site = Site {
@@ -1283,14 +1301,27 @@ pub unsafe fn apply_asked(base: usize, size: usize) {
     }
 
     if asked_rt_pool_low() {
-        let changes = [Change {
+        let mut changes = vec![Change {
             site: &RT_BVH_POOL_TIER,
             code: rt_bvh_pool_low_code(),
         }];
+        let bvh_stub_on = std::env::var_os("VICTORY_BVH_STUB").is_none_or(|v| v != "0")
+            && !std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1");
+        if bvh_stub_on {
+            changes.push(Change {
+                site: &RT_BVH_POOL_TIER0_SIZE,
+                code: rt_bvh_pool_tier0_shrink_code(),
+            });
+        }
         // SAFETY: the caller's promise.
         let done = unsafe { crate::patch::apply_set(base, size, &changes) };
         record_status("VICTORY_ENGINE_STATUS_RT_POOL_LOW", done);
-        println!("engine         {} (tier 0) at title+{:#x}: {done:?}", RT_BVH_POOL_TIER.what, RT_BVH_POOL_TIER.at);
+        println!(
+            "engine         {} (tier 0{}) at title+{:#x}: {done:?}",
+            RT_BVH_POOL_TIER.what,
+            if bvh_stub_on { ", 250 MiB -> 16 MiB" } else { "" },
+            RT_BVH_POOL_TIER.at
+        );
     }
 
     if let Some(d) = asked_vehicle_density() {
@@ -1469,6 +1500,7 @@ mod tests {
             &WORLD_LOD_DIST_SCALE,
             &SHADOW_CASCADE_COUNT,
             &RT_BVH_POOL_TIER,
+            &RT_BVH_POOL_TIER0_SIZE,
             &VEH_DENSITY_RANDOM,
             &VEH_DENSITY_PARKED,
             &PED_DENSITY_BASE,
