@@ -13,7 +13,8 @@ use eframe::egui::{
 use hw::Hardware;
 use i18n::{Language, Strings};
 use runner::{Line, Stream, Task};
-use settings::{Console, Display, FrameGen, FrameRate, Profile, RebarWindows, SavedProfile, Settings, UpscaleMode, Upscaler};
+use settings::{Console, Display, FrameGen, FrameRate, Layer, Profile, RebarWindows, SavedProfile, Settings, UpscaleMode, Upscaler};
+use std::os::windows::process::CommandExt;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -166,6 +167,7 @@ fn mode_title(m: UpscaleMode, t: &Strings) -> &'static str {
 
 fn profile_title(p: Profile, t: &Strings) -> &'static str {
     match p {
+        Profile::Antigravity => t.profile_antigravity,
         Profile::ThisPc => t.profile_this_pc,
         Profile::Rtx4060 => t.profile_rtx4060,
         Profile::Vram4 => t.profile_vram4,
@@ -428,9 +430,17 @@ impl App {
     fn problems(&self) -> Vec<String> {
         let t = i18n::strings(self.s.language);
         let mut p = Vec::new();
-        let emu = self.s.emulator(&self.launcher_dir);
-        if !emu.exists() {
-            p.push(format!("{}: {}", t.prob_no_victory, emu.display()));
+        if self.s.layer == Layer::Leonida {
+            match self.s.leonida_dir(&self.base_dir()) {
+                Some(dir) if dir.join("scripts").join("play-d3d12.ps1").is_file() => {}
+                Some(dir) => p.push(format!("Leonida (mandy) klasöründe scripts\\play-d3d12.ps1 yok: {}", dir.display())),
+                None => p.push("Leonida (mandy) klasörü bulunamadı: launcher'ın yanına ya da üstüne 'mandy' olarak koy veya yolunu yaz".into()),
+            }
+        } else {
+            let emu = self.s.emulator(&self.launcher_dir);
+            if !emu.exists() {
+                p.push(format!("{}: {}", t.prob_no_victory, emu.display()));
+            }
         }
         if self.s.game_dir.trim().is_empty() {
             p.push(t.prob_no_game_dir.into());
@@ -488,7 +498,8 @@ impl App {
         self.shader_stamp = None;
         let stamp = self.stamp();
         let done = std::fs::read_to_string(self.stamp_path()).unwrap_or_default();
-        if self.s.foxhound && done.trim() != stamp.trim() {
+        // (Leonida's own script translates and warms before it starts.)
+        if self.s.foxhound && self.s.layer != Layer::Leonida && done.trim() != stamp.trim() {
             self.push(
                 Stream::Launcher,
                 "⟳ Katman ya da ayar değişti: takılma olmasın diye shader'lar önce bir kez çevriliyor, sonra oyun açılacak.".to_string(),
@@ -521,6 +532,17 @@ impl App {
         if self.s != self.saved {
             let _ = self.s.save(&self.settings_path);
             self.saved = self.s.clone();
+        }
+        if self.s.layer == Layer::Leonida {
+            if task != Task::Play {
+                self.push(
+                    Stream::Launcher,
+                    "Leonida gölgelendiricilerini ve pipeline'larını Oyna'da kendisi hazırlar; bu düğme yalnızca VIctory katmanı için.",
+                );
+                return;
+            }
+            self.start_leonida(ctx);
+            return;
         }
         let emu = self.s.emulator(&self.launcher_dir);
         let mut args: Vec<String> = Vec::new();
@@ -589,9 +611,15 @@ impl App {
         }
         // Every run writes its full output next to the launcher; the run
         // before is kept as onceki-calistirma.log.
-        let log = self.base_dir().join("son-calistirma.log");
-        let _ = std::fs::rename(&log, self.base_dir().join("onceki-calistirma.log"));
-        self.logfile = std::fs::File::create(log).ok();
+        // Shader and pipeline preparation keeps its own log, so it never pushes
+        // the last game's log out of onceki-calistirma.log.
+        if task == Task::Play {
+            let log = self.base_dir().join("son-calistirma.log");
+            let _ = std::fs::rename(&log, self.base_dir().join("onceki-calistirma.log"));
+            self.logfile = std::fs::File::create(log).ok();
+        } else {
+            self.logfile = std::fs::File::create(self.base_dir().join("hazirlik-calistirma.log")).ok();
+        }
         let t = i18n::strings(self.s.language);
         self.push(Stream::Launcher, "────────────────────────────────────────");
         self.push(
@@ -662,9 +690,91 @@ impl App {
         }
     }
 
+    /// Play on Leonida: its own `scripts\play-d3d12.ps1` through our start
+    /// script ([`settings::LEONIDA_START_SCRIPT`]), our content settings as its
+    /// `-More` (given as `RIPTIDE_LEONIDA_*`), the console, frame generation,
+    /// window and DLSS as its switches. Its output comes here as VIctory's does.
+    fn start_leonida(&mut self, ctx: &egui::Context) {
+        let t = i18n::strings(self.s.language);
+        let Some(mandy) = self.s.leonida_dir(&self.base_dir()) else {
+            return;
+        };
+        let script = self.base_dir().join("leonida-baslat.ps1");
+        if let Err(e) = std::fs::write(&script, settings::LEONIDA_START_SCRIPT) {
+            self.push(Stream::Launcher, format!("✖ {}: {}: {e}", t.start_failed, script.display()));
+            return;
+        }
+        let (switches, dlss, frame_gen) = self.s.leonida_switches();
+        let mut args: Vec<String> = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"].map(String::from).to_vec();
+        args.push(script.display().to_string());
+        args.extend(["-Mandy".to_string(), mandy.display().to_string(), "-Game".to_string(), self.s.game_dir.trim().to_string()]);
+        if !switches.is_empty() {
+            args.extend(["-Switches".to_string(), switches]);
+        }
+        if !dlss.is_empty() {
+            args.extend(["-Dlss".to_string(), dlss]);
+        }
+        if frame_gen > 0 {
+            args.extend(["-FrameGen".to_string(), frame_gen.to_string()]);
+        }
+        let env: Vec<(String, String)> =
+            self.s.leonida_more().into_iter().map(|(k, v)| (format!("RIPTIDE_{k}"), v)).collect();
+        let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let powershell = root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        // Every Leonida run keeps its own log (leonida-loglari\), so a run that
+        // ends with the PC is not overwritten by the next start's.
+        let logs = self.base_dir().join("leonida-loglari");
+        let _ = std::fs::create_dir_all(&logs);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let log = logs.join(format!("leonida-{stamp}.log"));
+        self.logfile = std::fs::File::create(&log).ok();
+        self.push(Stream::Launcher, "────────────────────────────────────────");
+        self.push(Stream::Launcher, format!("  Kayıt: {}", log.display()));
+        self.push(Stream::Launcher, format!("▶ Leonida başlıyor ({}): {} {}", mandy.display(), powershell.display(), args.join(" ")));
+        for (k, v) in &env {
+            self.push(Stream::Launcher, format!("  {}={v}", &k["RIPTIDE_".len()..]));
+        }
+        self.push(
+            Stream::Launcher,
+            "  (İlk açılışta Leonida oyunun bütün gölgelendiricilerini çevirir: uzun sürebilir; sonrakiler hızlıdır.)",
+        );
+        let c = ctx.clone();
+        match runner::spawn(&powershell, &args, &env, self.tx.clone(), move || {
+            c.request_repaint_after(std::time::Duration::from_millis(100))
+        }) {
+            Ok(child) => {
+                self.running = Some(Running {
+                    task: Task::Play,
+                    child,
+                    started: std::time::Instant::now(),
+                });
+                self.status = format!("{} {}", task_label(Task::Play, t), t.running_suffix);
+                self.at_launch = Some(self.s.clone());
+            }
+            Err(e) => {
+                self.push(Stream::Launcher, format!("✖ {}: {e}", t.start_failed));
+                self.status = t.start_failed.into();
+                if !self.s.simple_mode {
+                    self.tab = Tab::Log;
+                }
+            }
+        }
+    }
+
     fn stop(&mut self) {
         let t = i18n::strings(self.s.language);
         let task = self.running.as_mut().map(|r| {
+            // Leonida runs under PowerShell (its script starts leonida.exe):
+            // the whole tree goes, not only the process we started.
+            if let Ok(mut kill) = std::process::Command::new("taskkill")
+                .args(["/PID", &r.child.id().to_string(), "/T", "/F"])
+                .creation_flags(hw::CREATE_NO_WINDOW)
+                .spawn()
+            {
+                let _ = kill.wait();
+            }
             let _ = r.child.kill();
             r.task
         });
@@ -949,7 +1059,7 @@ impl App {
         }
         // What does not go together, and what is missing.
         if !s.foxhound && (s.upscaler != Upscaler::Own || s.framegen != FrameGen::Off) {
-            note(ui, WARN, "foxhound required.");
+            note(ui, WARN, "Bu özellik foxhound katmanını gerektirir.");
         }
         if !compact && s.fidelityfx_path() && s.console == Console::SeriesS {
             note(ui, MUTED, "Series S: çıkış 1920x1080 FSR4 yoluna sabitlenir.");
@@ -958,20 +1068,20 @@ impl App {
             note(ui, MUTED, "Series S: oyunun FSR4'ü kabul ettiği boyutta kalır, büyütmeyi DLSS yapar; çıkış 1920x1080.");
         }
         if s.framegen == FrameGen::Dlss && s.upscaler != Upscaler::Dlss {
-            note(ui, ERR, "DLSS Frame Gen requires DLSS upscaler.");
+            note(ui, ERR, "DLSS kare üretimi için büyütücü olarak DLSS seç; çıkış 1280x720 iken kare üretimi çalışmaz.");
         }
         if s.framegen == FrameGen::Fsr && s.upscaler == Upscaler::Dlss {
-            note(ui, WARN, "FSR Frame Gen uses FSR upscaler.");
+            note(ui, WARN, "FSR kare üretimi FSR büyütücüsüyle çalışır.");
         }
         if s.framegen == FrameGen::Fsr {
             let dir = s.emulator(&self.launcher_dir).parent().map(|d| d.join("fsr"));
             match dir {
                 Some(d) if d.join("amd_fidelityfx_loader_dx12.dll").exists() => {
                     if !compact {
-                        note(ui, GOOD, "AMD FidelityFX DLL ready (fsr/).");
+                        note(ui, GOOD, "AMD FidelityFX DLL hazır (fsr/).");
                     }
                 }
-                _ => note(ui, ERR, "fsr/amd_fidelityfx_loader_dx12.dll missing."),
+                _ => note(ui, ERR, "fsr/amd_fidelityfx_loader_dx12.dll eksik."),
             }
         }
         let streamline_ok = Path::new(s.streamline_dir.trim()).join("sl.interposer.dll").exists();
@@ -1140,7 +1250,13 @@ impl App {
             ui.add_space(18.0);
             egui::Frame::new().inner_margin(Margin { left: 22, right: 18, top: 0, bottom: 0 }).show(ui, |ui| {
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    let layer = if self.s.foxhound { "foxhound" } else { "cool_fox" };
+                    let layer = if self.s.layer == Layer::Leonida {
+                        "Leonida"
+                    } else if self.s.foxhound {
+                        "foxhound"
+                    } else {
+                        "cool_fox"
+                    };
                     ui.label(RichText::new(format!("{APP_TITLE} 4.0 · {}: {layer}", t.layer_prefix)).size(12.0).color(FAINT));
                     ui.add_space(10.0);
                     let resolved = self.s.language.resolve();
@@ -1207,7 +1323,7 @@ impl App {
                 picked_saved = Some(i);
             }
         }
-        for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto].into_iter().enumerate() {
+        for (i, p) in [Profile::Antigravity, Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto].into_iter().enumerate() {
             if !shown(profile_title(p, t)) {
                 continue;
             }
@@ -1450,8 +1566,8 @@ impl App {
         // Ready profiles.
         ui.label(RichText::new(t.ready_profiles).font(head(14.0)).color(CYAN));
         ui.add_space(6.0);
-        ui.columns(4, |cols| {
-            for (i, p) in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto].into_iter().enumerate() {
+        ui.columns(5, |cols| {
+            for (i, p) in [Profile::Antigravity, Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto].into_iter().enumerate() {
                 let ui = &mut cols[i];
                 let selected = self.s.profile == p;
                 let r = profile_card(ui, profile_title(p, t), p.blurb(), selected);
@@ -1726,7 +1842,7 @@ impl App {
                                     if !self.profiles.is_empty() {
                                         ui.separator();
                                     }
-                                    for p in [Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto] {
+                                    for p in [Profile::Antigravity, Profile::ThisPc, Profile::Rtx4060, Profile::Vram4, Profile::Pareto] {
                                         let active = self.s.active_saved.is_empty() && self.s.profile == p;
                                         if ui.selectable_label(active, profile_title(p, t)).clicked() {
                                             picked_preset = Some(p);
@@ -1782,8 +1898,35 @@ impl App {
                 }
                 ui.add_space(6.0);
                 let _ = self.launcher_behavior_toggles(ui);
+                ui.add_space(10.0);
+                ui.label(RichText::new("Altyapı").color(MUTED));
+                ui.horizontal(|ui| {
+                    let victory = self.s.layer != Layer::Leonida;
+                    if ui.selectable_label(victory, "VIctory (victory.exe)").clicked() {
+                        self.s.layer = Layer::Ours;
+                    }
+                    
+                });
+                if self.s.layer == Layer::Leonida {
+                    match self.s.leonida_dir(&self.base_dir()) {
+                        Some(dir) => note(ui, GOOD, &format!("Leonida: {}", dir.display())),
+                        None => note(ui, ERR, "mandy klasörü bulunamadı."),
+                    }
+                    note(
+                        ui,
+                        MUTED,
+                        "Güncel Katman (motor yamaları, yoğunluk, gölge, ağaç, teller, doku koruması, ortam ışığı) Leonida'ya geçer; konsol, DLSS ve kare üretimi onun seçeneklerine çevrilir. Katmanın iç ayarları Leonida'nın kendi betiğinden gelir.",
+                    );
+                    if !simple {
+                        ui.add_sized(
+                            [ui.available_width(), 32.0],
+                            egui::TextEdit::singleline(&mut self.s.leonida_dir)
+                                .hint_text("mandy klasörü (boş: launcher'ın yanındaki ya da üstündeki 'mandy')"),
+                        );
+                    }
+                }
                 let emu = self.s.emulator(&self.launcher_dir);
-                if !simple || !emu.exists() {
+                if self.s.layer != Layer::Leonida && (!simple || !emu.exists()) {
                     ui.add_space(10.0);
                     ui.label(RichText::new(t.layer_label).color(MUTED));
                     if emu.exists() {
@@ -1851,7 +1994,44 @@ impl App {
     /// What the new layer (foxhound with our fixes) brings, in one place.
     fn new_features(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
-        feature_card(ui, "FSR / DLSS: BÜYÜTME VE KARE ÜRETİMİ", "DENEYSEL", SUNSET, |ui| {
+        let leonida = self.s.layer == Layer::Leonida;
+        let found = self.s.leonida_dir(&self.base_dir());
+        let badge = if leonida { "LEONIDA" } else { "VICTORY" };
+        feature_card(ui, "ALTYAPI: OYUNU ÇALIŞTIRAN KATMAN", badge, if leonida { CYAN } else { GOOD }, |ui| {
+            ui.horizontal(|ui| {
+                if ui.selectable_label(!leonida, RichText::new("  VIctory (victory.exe)  ").size(15.0)).clicked() && leonida {
+                    self.s.layer = Layer::Ours;
+                    changed = true;
+                }
+                if ui.selectable_label(leonida, RichText::new("  Leonida (mandy)  ").size(15.0)).clicked() && !leonida {
+                    self.s.layer = Layer::Leonida;
+                    changed = true;
+                }
+            });
+            ui.add_space(6.0);
+            if self.s.layer == Layer::Leonida {
+                match &found {
+                    Some(dir) => note(ui, GOOD, &format!("Leonida: {}", dir.display())),
+                    None => note(ui, ERR, "Leonida (mandy) klasörü bulunamadı: aşağıya yolunu yaz."),
+                }
+                note(
+                    ui,
+                    MUTED,
+                    "Performans sayfasındaki motor ayarları (LOD, eleme, gölge, ağaç, yoğunluk, streaming havuzu, dünya mesafesi), çizim kesmeleri (ağaç, gölge, yansıma, tel, uzak trafik ışıkları), doku koruması ve ortam ışığı Leonida'ya geçer. Konsol, DLSS ve kare üretimi onun seçeneklerine çevrilir. İlk açılışta Leonida gölgelendiricileri ve pipeline'ları hazırlar (uzun sürebilir).",
+                );
+                let before = self.s.leonida_dir.clone();
+                ui.add_sized(
+                    [ui.available_width(), 32.0],
+                    egui::TextEdit::singleline(&mut self.s.leonida_dir)
+                        .hint_text("mandy klasörü (boş: launcher'ın yanındaki ya da üstündeki 'mandy')"),
+                );
+                changed |= self.s.leonida_dir != before;
+            } else {
+                note(ui, MUTED, "victory.exe: foxhound tabanlı katman ve bizim yamalarımız (aşağıdaki kart).");
+            }
+        });
+        ui.add_space(12.0);
+        feature_card(ui, "FSR / DLSS: BÜYÜTME VE KARE ÜRETİMİ", "DENENDİ", GOOD, |ui| {
             changed |= self.upscale_ui(ui, false);
         });
         ui.add_space(12.0);
@@ -1941,7 +2121,7 @@ impl App {
             );
             changed |= toggle_row(
                 ui,
-                "Asenkron gönderim (deneysel)",
+                "Asenkron gönderim",
                 "GPU gönderimlerini ayrı bir iş parçacığı hazırlar. Bir iş parçacığı daha kullanır; 6 iş parçacıklı CPU'da yavaşlatabilir (VICTORY_ASYNC_SUBMIT).",
                 &mut self.s.async_submit,
             );
@@ -2026,8 +2206,8 @@ impl App {
         section(ui, "Bellek ve işlemci (16 GB RAM)", |ui| {
             changed |= toggle_row(
                 ui,
-                "Hız paketi (deneysel)",
-                "VIctory-NVIDIA'nın 6 çekirdekte ölçtüğü ayarlardan bu katmanda olanlar: kilitsiz sayfa hataları, Resizable BAR ile 512 MB kart penceresi (bu kartta açık), 128 KB'tan büyük tamponlar yazma-birleştirmeli. Bu PC'de ölçülmedi; açıp kapatarak karşılaştır (FAULT_UNLOCKED, WINDOWS_BAR_MB, WC_NO_BACK_MIN_KB).",
+                "Hız paketi",
+                "VIctory-NVIDIA'nın 6 çekirdekte ölçtüğü ayarlardan bu katmanda olanlar: kilitsiz sayfa hataları, Resizable BAR ile 512 MB kart penceresi (bu kartta açık), 128 KB'tan büyük tamponlar yazma-birleştirmeli. Bu PC'de denendi ve çalışıyor (FAULT_UNLOCKED, WINDOWS_BAR_MB, WC_NO_BACK_MIN_KB).",
                 &mut self.s.perf_pack,
             );
             changed |= count_row(
@@ -2184,12 +2364,16 @@ impl App {
                 changed |= toggle_row(ui, t.show_hud_t, t.show_hud_h, &mut self.s.show_hud);
             });
             section(ui, t.sec_lod, |ui| {
-                let mut preset: u8 = if self.s.lod_scale < 0.05 && self.s.small_cull < 0.25 {
+                // Only the exact values of a preset light it up; anything else is custom (none lit).
+                let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+                let mut preset: u8 = if self.s.lod_scale < 0.05 && self.s.small_cull <= 1.0 && self.s.vehicle_lod_bias == 0.0 {
                     0
-                } else if self.s.lod_scale <= 0.28 {
+                } else if near(self.s.lod_scale, 0.35) && near(self.s.small_cull, 2.0) && near(self.s.vehicle_lod_bias, 0.5) {
+                    1
+                } else if near(self.s.lod_scale, 0.25) && near(self.s.small_cull, 3.0) && near(self.s.vehicle_lod_bias, 1.0) {
                     2
                 } else {
-                    1
+                    255
                 };
                 row(ui, t.lod_preset_label, t.lod_preset_hint, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -2224,6 +2408,12 @@ impl App {
                 );
                 changed |= toggle_row(
                     ui,
+                    "Elektrik ve telefon tellerini gizle (FPS artışı)",
+                    "Tellerin çizimlerini atlar; ufka bakarken çizim sayısını düşürür (VICTORY_NO_CABLES=1).",
+                    &mut self.s.no_cables,
+                );
+                changed |= toggle_row(
+                    ui,
                     "Gölgeleri kapat (FPS artışı)",
                     "Gölge çizimlerini atlar, atlası 512 px ve tek kaskada düşürür (VICTORY_NO_SHADOWS=1).",
                     &mut self.s.no_shadows,
@@ -2236,10 +2426,32 @@ impl App {
                 );
                 changed |= toggle_row(
                     ui,
+                    "16 GB RAM tasarrufu (LITE)",
+                    "Gölge pencerelerini küçültür ve dokuları daha erken yükler; sahne geçişlerinde RAM kullanımını düşürür (VICTORY_WINDOW_KB=512, VICTORY_WINDOW_TAILS=1, VICTORY_EARLY_TEXTURES_MS=100).",
+                    &mut self.s.ram16,
+                );
+                changed |= toggle_row(
+                    ui,
                     "Trafik ve uzak araç yükünü azalt",
-                    "Uzak trafik ışıklarını atlar, araç LOD'unu (+3.5) agresifleştirir ve alt sistem iterasyon bütçesini düşürür (VICTORY_ITER_TIER=0).",
+                    "Uzak trafik ışıklarını atlar, araç LOD kaydırma 0 ise onu +3.5 yapar (kaydırıcıda seçtiğin değer önceliklidir) ve alt sistem iterasyon bütçesini düşürür (VICTORY_ITER_TIER=0).",
                     &mut self.s.low_traffic,
                 );
+                changed |= density_row(
+                    ui,
+                    "simple_veh_density",
+                    "Araç yoğunluğu",
+                    "Sokak ve park edilmiş araç sayısını ölçekler; işlemci yükünü azaltır (VICTORY_VEHICLE_DENSITY).",
+                    &mut self.s.vehicle_density,
+                );
+                changed |= density_row(
+                    ui,
+                    "simple_ped_density",
+                    "Yaya yoğunluğu",
+                    "Ortam ve senaryo yaya sayısını ölçekler; işlemci yükünü azaltır (VICTORY_PED_DENSITY).",
+                    &mut self.s.ped_density,
+                );
+                changed |= stream_pool_row(ui, "simple_stream_pool", &mut self.s.stream_pool_mb);
+                changed |= world_dist_row(ui, "simple_world_dist", &mut self.s.world_dist_scale);
             });
             section(ui, "Başlatıcı", |ui| {
                 let _ = self.launcher_behavior_toggles(ui);
@@ -2286,7 +2498,7 @@ impl App {
                 note(
                     ui,
                     WARN,
-                    "Series S: FSR4 yalnızca 1920x1080 kabul eder. Başka çözünürlük ya da iç ölçek seçilirse oyunun kendi upscaler'ına geçilir (VICTORY_UPSCALER=6, deneysel).",
+                    "Series S: FSR4 yalnızca 1920x1080 kabul eder. Başka çözünürlük ya da iç ölçek seçilirse oyunun kendi upscaler'ına geçilir (VICTORY_UPSCALER=6).",
                 );
             }
             row(
@@ -2350,7 +2562,8 @@ impl App {
                 CYAN,
                 "Oyunun kendi ayarlarına bayt kontrollü yama (sürüm 1.0.2.1): çizim çağrılarını %34–42 azaltarak 6 çekirdekli işlemciyi rahatlatır. 0 = oyunun varsayılanı.",
             );
-            let mut lod_on = self.s.lod_scale >= 0.05;
+            // 0.50 is the title's own scale (525 m): at or above it nothing changes.
+            let mut lod_on = (0.05..0.5).contains(&self.s.lod_scale);
             if toggle_row(
                 ui,
                 "Görüş mesafesi (LOD ölçeği)",
@@ -2361,20 +2574,37 @@ impl App {
                 changed = true;
             }
             if lod_on {
-                changed |= slider_row(ui, "LOD ölçeği", "VICTORY_LOD_SCALE (0.05 – 0.50)", &mut self.s.lod_scale, 0.05..=0.50);
+                changed |= slider_row(ui, "LOD ölçeği", "VICTORY_LOD_SCALE (0.05 – 0.45; 0.50 oyunun kendisi)", &mut self.s.lod_scale, 0.05..=0.45);
             }
-            let mut cull_on = self.s.small_cull >= 0.25;
+            // 1.0 is the title's own threshold, so anything at or under it culls nothing.
+            let mut cull_on = self.s.small_cull > 1.0;
             if toggle_row(
                 ui,
                 "Uzak küçük nesneleri ele",
-                "Uzaktaki küçük detayları çizmez. 2.0 dengeli (önerilen), 3.0 performans (VICTORY_SMALL_CULL).",
+                "Uzaktaki küçük detayları çizmez. Oyunun kendi değeri 1.0; 2.0 dengeli (önerilen), 3.0 performans, 4.5 en hızlı (VICTORY_SMALL_CULL).",
                 &mut cull_on,
             ) {
                 self.s.small_cull = if cull_on { 2.0 } else { 0.0 };
                 changed = true;
             }
             if cull_on {
-                changed |= slider_row(ui, "Küçük nesne eleme", "VICTORY_SMALL_CULL (1.0 – 12.0)", &mut self.s.small_cull, 1.0..=12.0);
+                row(ui, "Eleme seviyesi", "Hazır seviyeler; aşağıdaki kaydırıcıyla ince ayar.", |ui| {
+                    let mut level: u8 = match self.s.small_cull {
+                        v if (v - 2.0).abs() < 0.05 => 1,
+                        v if (v - 3.0).abs() < 0.05 => 2,
+                        v if (v - 4.5).abs() < 0.05 => 3,
+                        _ => 0,
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        for (mine, label, value) in [(1u8, "Dengeli 2.0", 2.0f32), (2, "Performans 3.0", 3.0), (3, "En hızlı 4.5", 4.5)] {
+                            if segmented(ui, &mut level, mine, label) {
+                                self.s.small_cull = value;
+                                changed = true;
+                            }
+                        }
+                    });
+                });
+                changed |= slider_row(ui, "Küçük nesne eleme", "VICTORY_SMALL_CULL (1.5 – 12.0)", &mut self.s.small_cull, 1.5..=12.0);
             }
             changed |= slider_row(
                 ui,
@@ -2419,6 +2649,18 @@ impl App {
             );
             changed |= toggle_row(
                 ui,
+                "Elektrik ve telefon tellerini gizle (FPS artışı)",
+                "Tellerin çizimlerini atlar; ufka bakarken çizim sayısını düşürür (VICTORY_NO_CABLES=1).",
+                &mut self.s.no_cables,
+            );
+            changed |= toggle_row(
+                ui,
+                "Çizim sayımı (ölçüm)",
+                "Her 5 saniyede en çok çizilen gölgelendiricileri günlüğe yazar; neyin FPS düşürdüğünü bulmak için (VICTORY_DRAW_CENSUS=1).",
+                &mut self.s.draw_census,
+            );
+            changed |= toggle_row(
+                ui,
                 "Gölgeleri kapat (FPS artışı)",
                 "Gölge çizimlerini atlar, atlası 512 px ve tek kaskada düşürür (VICTORY_NO_SHADOWS=1).",
                 &mut self.s.no_shadows,
@@ -2431,10 +2673,32 @@ impl App {
             );
             changed |= toggle_row(
                 ui,
+                "16 GB RAM tasarrufu (LITE)",
+                "Gölge pencerelerini küçültür ve dokuları daha erken yükler; sahne geçişlerinde RAM kullanımını düşürür (VICTORY_WINDOW_KB=512, VICTORY_WINDOW_TAILS=1, VICTORY_EARLY_TEXTURES_MS=100).",
+                &mut self.s.ram16,
+            );
+            changed |= toggle_row(
+                ui,
                 "Trafik ve uzak araç yükünü azalt",
-                "Uzak trafik ışıklarını atlar, araç LOD'unu (+3.5) agresifleştirir ve alt sistem iterasyon bütçesini düşürür (VICTORY_ITER_TIER=0).",
+                "Uzak trafik ışıklarını atlar, araç LOD kaydırma 0 ise onu +3.5 yapar (kaydırıcıda seçtiğin değer önceliklidir) ve alt sistem iterasyon bütçesini düşürür (VICTORY_ITER_TIER=0).",
                 &mut self.s.low_traffic,
             );
+            changed |= density_row(
+                ui,
+                "adv_veh_density",
+                "Araç yoğunluğu",
+                "Sokak ve park edilmiş araç sayısını ölçekler; işlemci yükünü azaltır (VICTORY_VEHICLE_DENSITY).",
+                &mut self.s.vehicle_density,
+            );
+            changed |= density_row(
+                ui,
+                "adv_ped_density",
+                "Yaya yoğunluğu",
+                "Ortam ve senaryo yaya sayısını ölçekler; işlemci yükünü azaltır (VICTORY_PED_DENSITY).",
+                &mut self.s.ped_density,
+            );
+            changed |= stream_pool_row(ui, "adv_stream_pool", &mut self.s.stream_pool_mb);
+            changed |= world_dist_row(ui, "adv_world_dist", &mut self.s.world_dist_scale);
         });
         section(ui, "Başlatıcı", |ui| {
             let _ = self.launcher_behavior_toggles(ui);
@@ -2994,6 +3258,71 @@ fn toggle_row(ui: &mut egui::Ui, title: &str, hint: &str, v: &mut bool) -> bool 
     changed
 }
 
+fn stream_pool_row(ui: &mut egui::Ui, id: &str, value: &mut u32) -> bool {
+    let mut changed = false;
+    let label = match *value {
+        3072 => "3072 MB",
+        2560 => "2560 MB",
+        2048 => "2048 MB (önerilen)",
+        1536 => "1536 MB (en düşük)",
+        _ => "Oyunun kendi (3977 MB)",
+    };
+    row(
+        ui,
+        "Streaming bellek havuzu (RAM)",
+        "Fiziksel streaming havuzunu küçülterek 16 GB RAM üzerindeki baskıyı azaltır (VICTORY_STREAM_POOL_MB).",
+        |ui| {
+            egui::ComboBox::from_id_salt(id)
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for (v, l) in [
+                        (0u32, "Oyunun kendi (3977 MB)"),
+                        (3072, "3072 MB"),
+                        (2560, "2560 MB"),
+                        (2048, "2048 MB (önerilen)"),
+                        (1536, "1536 MB (en düşük)"),
+                    ] {
+                        changed |= ui.selectable_value(value, v, l).changed();
+                    }
+                });
+        },
+    );
+    changed
+}
+
+fn world_dist_row(ui: &mut egui::Ui, id: &str, value: &mut f32) -> bool {
+    let mut changed = false;
+    let cur = (*value * 100.0).round() as i32;
+    let label = match cur {
+        75 => "%75",
+        60 => "%60",
+        50 => "%50 (önerilen)",
+        35 => "%35 (en hızlı)",
+        _ => "Oyunun kendi (%100)",
+    };
+    row(
+        ui,
+        "Dünya LOD mesafesi (CPU)",
+        "Uzak bina/obje çizim eşiğini kısaltarak CPU draw-call yükünü düşürür (VICTORY_WORLD_DIST_SCALE).",
+        |ui| {
+            egui::ComboBox::from_id_salt(id)
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for (v, l) in [
+                        (0.0f32, "Oyunun kendi (%100)"),
+                        (0.75, "%75"),
+                        (0.60, "%60"),
+                        (0.50, "%50 (önerilen)"),
+                        (0.35, "%35 (en hızlı)"),
+                    ] {
+                        changed |= ui.selectable_value(value, v, l).changed();
+                    }
+                });
+        },
+    );
+    changed
+}
+
 fn count_row(
     ui: &mut egui::Ui,
     title: &str,
@@ -3499,6 +3828,37 @@ fn bring_to_front(title: &str) {
         // The game holds the cursor in its window for mouse look: let it go.
         ClipCursor(std::ptr::null());
     }
+}
+
+fn density_row(ui: &mut egui::Ui, id: &str, title: &str, note: &str, value: &mut String) -> bool {
+    let mut changed = false;
+    let label = |v: &str| -> &'static str {
+        match v {
+            "high" => "Yüksek (%75)",
+            "med" => "Orta (%50)",
+            "low" => "Düşük (%25)",
+            "min" => "Çok düşük (%10)",
+            "none" => "Kapalı (%0)",
+            _ => "Oyunun kendi (%100)",
+        }
+    };
+    row(ui, title, note, |ui| {
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(label(value.as_str()))
+            .show_ui(ui, |ui| {
+                for (v, l) in [
+                    ("", "Oyunun kendi (%100)"),
+                    ("high", "Yüksek (%75)"),
+                    ("med", "Orta (%50)"),
+                    ("low", "Düşük (%25)"),
+                    ("min", "Çok düşük (%10)"),
+                    ("none", "Kapalı (%0)"),
+                ] {
+                    changed |= ui.selectable_value(value, v.to_string(), l).changed();
+                }
+            });
+    });
+    changed
 }
 
 /// A ready profile's card: its title and what it is, click to apply.

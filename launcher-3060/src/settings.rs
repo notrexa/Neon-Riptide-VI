@@ -120,8 +120,7 @@ pub enum RebarWindows {
 }
 
 /// Which layer runs the game. `Nvidia` and `Both` are kept only so older
-/// settings/profile files still deserialize; the launcher always runs `Ours`
-/// (`victory.exe`, foxhound + our fixes + Leila patches).
+/// settings/profile files still deserialize (they run `Ours`).
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum Layer {
     /// victory.exe: foxhound with our fixes and Leila patches.
@@ -130,6 +129,10 @@ pub enum Layer {
     Nvidia,
     #[serde(alias = "Both")]
     Both,
+    /// Leonida (github.com/ProjectLeonida/mandy, `d3d12\leonida.exe`), started
+    /// through its own `scripts\play-d3d12.ps1` with our content settings
+    /// ([`LEONIDA_PASSED`]) as its `-More`.
+    Leonida,
 }
 
 impl Layer {
@@ -137,7 +140,85 @@ impl Layer {
         let _ = self;
         None
     }
+
+    /// A layer that runs: the legacy VIctory-NVIDIA choices are `Ours` now,
+    /// `Leonida` stays.
+    pub fn current(self) -> Layer {
+        match self {
+            Layer::Leonida => Layer::Leonida,
+            _ => Layer::Ours,
+        }
+    }
 }
+
+/// Our switches Leonida takes, by their `VICTORY_` name: the engine overrides
+/// (ported into Leonida's loader as `LEONIDA_*`), the draw cuts, the texture
+/// guard, the ambient light and the panel. Leonida's own tuning of its layer
+/// (pipelines, copies, threads) is left to its script: foxhound's values for
+/// those (`PIPELINE_WAIT_MS=0` and the like) would undo it.
+pub const LEONIDA_PASSED: &[&str] = &[
+    "VICTORY_LOD_SCALE",
+    "VICTORY_SMALL_CULL",
+    "VICTORY_VEHICLE_LOD_BIAS",
+    "VICTORY_LOW_SHADOWS",
+    "VICTORY_LOW_VOLUMETRIC",
+    "VICTORY_VOLUMETRIC_QUALITY",
+    "VICTORY_TREE_QUALITY",
+    "VICTORY_TREE_TESS",
+    "VICTORY_FOLIAGE_TIER",
+    "VICTORY_GRASS_SHADOWS",
+    "VICTORY_SHADOW_EXTRAS",
+    "VICTORY_SHADOW_CASCADES",
+    "VICTORY_SHADOW_DIST",
+    "VICTORY_TESS_LOW",
+    "VICTORY_ITER_TIER",
+    "VICTORY_RT_POOL_LOW",
+    "VICTORY_RING_INIT_GUARD",
+    "VICTORY_STREAM_POOL_MB",
+    "VICTORY_WORLD_DIST_SCALE",
+    "VICTORY_VEHICLE_DENSITY",
+    "VICTORY_PED_DENSITY",
+    "VICTORY_NO_TREES",
+    "VICTORY_NO_SHADOWS",
+    "VICTORY_NO_REFLECTIONS",
+    "VICTORY_NO_HORIZON_TRAFFIC",
+    "VICTORY_NO_CABLES",
+    "VICTORY_TEXTURE_GUARD",
+    "VICTORY_AMBIENT",
+    "VICTORY_AMBIENT_AIR",
+    "VICTORY_PANEL",
+    // Our measured choice for this CPU: THIN was harmful on the 6-thread Ryzen 5
+    // 3500X, while Leonida's script turns it on with six threads (tuned on 12
+    // threads). A run with it froze the PC as the world loaded (2026-12-03).
+    "VICTORY_THIN",
+    "VICTORY_THIN_THREADS",
+    // The card windows of the speed pack (512 MB, run on this PC with VIctory)
+    // in place of Leonida's own for 16 GB of RAM (up to 3 GB): two Leonida runs
+    // with its own froze the PC as the world loaded (2026-12-03).
+    "VICTORY_WINDOWS_BAR_MB",
+];
+
+/// The script that hands our settings to Leonida's `play-d3d12.ps1`: the
+/// launcher gives them as `RIPTIDE_LEONIDA_*` (Leonida's script clears every
+/// `LEONIDA_*` it finds before its own), and this makes them its `-More`, which
+/// wins over the script's settings and the F1 menu's. ASCII only: Windows
+/// PowerShell 5.1 reads a script without a byte-order mark as ANSI.
+pub const LEONIDA_START_SCRIPT: &str = r#"# VIRiptide: starts Leonida (mandy) with the launcher's settings. Written by the launcher at each start.
+param([string]$Mandy, [string]$Game, [string]$Switches = '', [string]$Dlss = '', [int]$FrameGen = 0)
+$ErrorActionPreference = 'Stop'
+$more = @{}
+Get-ChildItem Env:RIPTIDE_LEONIDA_* | ForEach-Object {
+    $more[$_.Name.Substring(8)] = $_.Value
+    Remove-Item "Env:$($_.Name)"
+}
+$launch = @{ Game = $Game; More = $more }
+foreach ($s in ($Switches -split ',' | Where-Object { $_.Trim() })) { $launch[$s.Trim()] = $true }
+if ($Dlss) { $launch.Dlss = $Dlss }
+if ($FrameGen -gt 0) { $launch.FrameGen = $FrameGen }
+Write-Host ("VIRiptide -> Leonida: " + (($more.Keys | Sort-Object | ForEach-Object { "$_=$($more[$_])" }) -join ' '))
+& (Join-Path $Mandy 'scripts\play-d3d12.ps1') @launch
+exit $LASTEXITCODE
+"#;
 
 /// The rate the title is told to run at (VICTORY_FRAME_INTERVAL_MS).
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
@@ -149,6 +230,8 @@ pub enum FrameRate {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum Profile {
+    /// Tuned by Antigravity RE for 6c/6t CPUs + 16 GB RAM (Series S, 2048 MB pool, 50% LOD, low traffic/peds, 6-core balance).
+    Antigravity,
     /// Tuned for the detected machine (6 cores without SMT).
     ThisPc,
     /// RTX 4060 (8 GB) / Intel i5-13400F (6P + 4E, 16 threads) / 32 GB DDR4.
@@ -165,6 +248,7 @@ impl Profile {
     #[allow(dead_code)]
     pub fn title(self) -> &'static str {
         match self {
+            Profile::Antigravity => "Antigravity ayarları",
             Profile::ThisPc => "Bu PC için",
             Profile::Rtx4060 => "RTX 4060 / i5-13400F",
             Profile::Vram4 => "4 GB ekran kartı",
@@ -174,6 +258,7 @@ impl Profile {
     }
     pub fn blurb(self) -> &'static str {
         match self {
+            Profile::Antigravity => "6 çekirdek CPU + 16 GB RAM için tersine mühendislik profili: Series S, 2048 MB streaming havuzu, %50 dünya LOD, %25 araç/yaya yoğunluğu, 6 çekirdek eşit dağılım (balance) ve 3 DirectStorage işçisi.",
             Profile::ThisPc => "RTX 3060 / Ryzen 5 3500X / 16 GB'ta test edilen ayarlar: 960×540 iç çözünürlük, küçük doku paketleri, normal öncelik, NVIDIA için güvenli yamalar.",
             Profile::Rtx4060 => "RTX 4060 (8 GB) / i5-13400F / 32 GB için: Series S, FSR4 ile 1080p, 8 GB kartta sorun çıkaran Port 1 kapalı, işler hızlı çekirdeklerde. Henüz o sistemde denenmedi.",
             Profile::Vram4 => "4 GB belleği olan kartlar için (cool_fox'un 4 GB ayarları): Series S, 1280x720, küçük kart tamponları, Port 1 kapalı, dokular gerektikçe. Henüz denenmedi.",
@@ -321,6 +406,10 @@ pub struct Settings {
     pub framegen_x: u32,
     /// Which layer runs the game.
     pub layer: Layer,
+    /// Leonida's folder (the mandy checkout holding `scripts\play-d3d12.ps1`);
+    /// empty: a `mandy` folder beside or above the launcher's.
+    #[serde(default)]
+    pub leonida_dir: String,
     /// The saved profile these settings were loaded from (empty once changed).
     pub active_saved: String,
     /// Shared-memory trials: windows in card memory the CPU writes, the card
@@ -349,6 +438,12 @@ pub struct Settings {
     pub show_hud: bool,
     /// Skip tree & foliage draws for extra FPS (`VICTORY_NO_TREES=1`).
     pub no_trees: bool,
+    /// Skip power & phone line draws (`VICTORY_NO_CABLES=1`).
+    #[serde(default)]
+    pub no_cables: bool,
+    /// Logs the most drawn shaders every 5 s (`VICTORY_DRAW_CENSUS=1`).
+    #[serde(default)]
+    pub draw_census: bool,
     /// Skip shadow casters / RT shadow traces and drop shadows to 512px 1-cascade (`VICTORY_NO_SHADOWS=1`).
     #[serde(default)]
     pub no_shadows: bool,
@@ -358,6 +453,21 @@ pub struct Settings {
     /// Cut distant horizon traffic shaders, aggressive vehicle LOD bias, and lower subsystem iter tier.
     #[serde(default)]
     pub low_traffic: bool,
+    /// LITE: smaller shadow windows and an earlier texture pass for 16 GB RAM.
+    #[serde(default)]
+    pub ram16: bool,
+    /// Ambient + parked vehicle population scale (`VICTORY_VEHICLE_DENSITY`: empty = stock, or `high`/`med`/`low`/`min`/`none`).
+    #[serde(default)]
+    pub vehicle_density: String,
+    /// Ambient + scenario ped population scale (`VICTORY_PED_DENSITY`: empty = stock, or `high`/`med`/`low`/`min`/`none`).
+    #[serde(default)]
+    pub ped_density: String,
+    /// Series S physical streaming pool budget in MiB (`VICTORY_STREAM_POOL_MB`, 0 = stock 3977 MiB, 1536..=3968).
+    #[serde(default)]
+    pub stream_pool_mb: u32,
+    /// Master squared world LOD distance scale (`VICTORY_WORLD_DIST_SCALE`, 0.0 = stock 1.0, 0.10..1.0).
+    #[serde(default)]
+    pub world_dist_scale: f32,
     /// Close the launcher automatically once the game starts.
     pub close_on_launch: bool,
     /// With `close_on_launch`: open the launcher again once the game ends
@@ -423,6 +533,7 @@ impl Default for Settings {
             perf_pack: false,
             framegen_x: 2,
             layer: Layer::Ours,
+            leonida_dir: String::new(),
             active_saved: String::new(),
             rebar_windows: RebarWindows::Auto,
             card_cpu_heap: false,
@@ -438,9 +549,16 @@ impl Default for Settings {
             language: Language::Auto,
             show_hud: true,
             no_trees: false,
+            no_cables: false,
+            draw_census: false,
             no_shadows: false,
             no_reflections: false,
             low_traffic: false,
+            ram16: false,
+            vehicle_density: String::new(),
+            ped_density: String::new(),
+            stream_pool_mb: 0,
+            world_dist_scale: 0.0,
             close_on_launch: true,
             reopen_after_game: true,
         };
@@ -520,11 +638,15 @@ const NOT_OF_SHADERS: &[&str] = &[
     "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_FRAMEGEN", "VICTORY_FSR_DIR", "VICTORY_PRELOAD_DLLS", "VICTORY_FSR_PATH", "VICTORY_NATIVE_1440P", "VICTORY_ASYNC_SUBMIT", "VICTORY_LAUNCHER_KEYS", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB",
     "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND",
     "VICTORY_RIPE_BLOCKS", "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_DISPLAY",
-    "VICTORY_CONTROLS_FILE", "VICTORY_CACHE_DIR", "VICTORY_CAPTION", "VICTORY_TEXTURE_STAGE_MB", "VICTORY_PROFILE", "VICTORY_PANEL", "VICTORY_NO_TREES",
+    "VICTORY_CONTROLS_FILE", "VICTORY_CACHE_DIR", "VICTORY_CAPTION", "VICTORY_TEXTURE_STAGE_MB", "VICTORY_PROFILE", "VICTORY_PANEL", "VICTORY_NO_TREES", "VICTORY_NO_CABLES", "VICTORY_DRAW_CENSUS",
     "VICTORY_NO_SHADOWS", "VICTORY_NO_REFLECTIONS", "VICTORY_MIRROR_AMBIENT", "VICTORY_NO_HORIZON_TRAFFIC",
     "VICTORY_LOW_SHADOWS", "VICTORY_SHADOW_CASCADES", "VICTORY_SHADOW_DIST", "VICTORY_SHADOW_EXTRAS", "VICTORY_GRASS_SHADOWS",
     "VICTORY_TREE_QUALITY", "VICTORY_TREE_TESS", "VICTORY_FOLIAGE_TIER", "VICTORY_ITER_TIER", "VICTORY_TESS_LOW",
     "VICTORY_MIP_BIAS", "VICTORY_WORLD_DIST_SCALE", "VICTORY_LOD_SCALE", "VICTORY_SMALL_CULL", "VICTORY_VEHICLE_LOD_BIAS",
+    "VICTORY_VEHICLE_DENSITY", "VICTORY_PED_DENSITY", "VICTORY_STREAM_POOL_MB",
+    // Frame generation's multiple and process priority/core placement: run-time only.
+    "VICTORY_FRAMEGEN_X", "VICTORY_PROCESS_PRIORITY", "VICTORY_FAST_CORES", "VICTORY_HELPER_PRIORITY",
+    "VICTORY_WINDOW_KB", "VICTORY_WINDOW_TAILS", "VICTORY_EARLY_TEXTURES_MS",
 ];
 
 /// Whether switch `k` leaves shader translations as they are.
@@ -561,7 +683,42 @@ impl Settings {
         self.ambient = 0.8;
         self.ambient_air = 1.5;
         self.log_level = "warn".into();
+        self.stream_pool_mb = 0;
+        self.world_dist_scale = 0.0;
+        self.vehicle_density.clear();
+        self.ped_density.clear();
         match p {
+            Profile::Antigravity => {
+                self.console = Console::SeriesS;
+                self.thin = false;
+                self.join_parts = false;
+                self.port_guard = true;
+                self.port_journal = true;
+                self.port_constants = true;
+                self.texture_guard = false;
+                self.library_store_later = true;
+                self.pipeline_no_wait = true;
+                self.ambient_constant = true;
+                self.texture_budget_mb = 0;
+                self.texture_stage_mb = 128;
+                self.no_driver_background = true;
+                self.card_awake = false;
+                self.above_normal_priority = false;
+                self.output = "1280x720".into();
+                self.render_scale = 0.75;
+                self.stream_pool_mb = 2048;
+                self.world_dist_scale = 0.50;
+                self.vehicle_density = "low".into();
+                self.ped_density = "low".into();
+                self.extra_env = "VICTORY_CPU_AFFINITY=balance\nVICTORY_DSTORAGE_WORKERS=3".into();
+                self.foxhound = true;
+                let small = logical_cores <= 8;
+                self.pipeline_workers = if small { 2 } else { 0 };
+                self.thin_threads = if small { 2 } else { 0 };
+                self.pipeline_book = true;
+                self.shader_jobs = 0;
+                self.warm_jobs = if small { 4 } else { 0 };
+            }
             Profile::Pareto => {
                 self.thin = true;
                 self.join_parts = true;
@@ -749,6 +906,57 @@ impl Settings {
         Path::new(self.game_dir.trim()).join("game_scarlett_master.exe")
     }
 
+    /// Leonida's folder: the one set, else the first `mandy` holding its
+    /// start script beside `base` or in a folder above it.
+    pub fn leonida_dir(&self, base: &Path) -> Option<PathBuf> {
+        let has_script = |dir: &Path| dir.join("scripts").join("play-d3d12.ps1").is_file();
+        if !self.leonida_dir.trim().is_empty() {
+            return Some(PathBuf::from(self.leonida_dir.trim()));
+        }
+        base.ancestors().take(4).map(|dir| dir.join("mandy")).find(|dir| has_script(dir))
+    }
+
+    /// Our settings Leonida takes ([`LEONIDA_PASSED`]), by their `LEONIDA_`
+    /// names, from [`Settings::env`] (and so from `extra_env` too).
+    pub fn leonida_more(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (k, v) in self.env() {
+            if LEONIDA_PASSED.contains(&k.as_str()) {
+                let name = format!("LEONIDA_{}", &k["VICTORY_".len()..]);
+                out.retain(|(n, _)| *n != name);
+                out.push((name, v));
+            }
+        }
+        out
+    }
+
+    /// The switches of Leonida's `play-d3d12.ps1` for these settings: the
+    /// console, the frame generation and the window (comma-separated), its
+    /// `-Dlss` mode (empty: its own choice) and its `-FrameGen` multiple (0: none).
+    pub fn leonida_switches(&self) -> (String, String, u32) {
+        let mut switches = Vec::new();
+        if self.console == Console::SeriesS {
+            switches.push("SeriesS");
+        }
+        if self.display == Display::Fullscreen {
+            switches.push("Fullscreen");
+        }
+        let mut frame_gen = 0;
+        match self.framegen {
+            FrameGen::Off => switches.push("NoFrameGen"),
+            FrameGen::Fsr => switches.push("FsrFrameGen"),
+            FrameGen::Dlss => frame_gen = self.framegen_x.clamp(2, 6),
+        }
+        let dlss = match (self.upscaler, self.upscale_mode) {
+            (Upscaler::Dlss, UpscaleMode::Balanced) => "balanced",
+            (Upscaler::Dlss, UpscaleMode::Performance) => "performance",
+            (Upscaler::Dlss, UpscaleMode::UltraPerformance) => "ultra",
+            (Upscaler::Dlss, _) => "quality",
+            _ => "",
+        };
+        (switches.join(","), dlss.to_string(), frame_gen)
+    }
+
     /// The full environment for the emulator, in a stable order.
     pub fn env(&self) -> Vec<(String, String)> {
         let b = |v: bool| if v { "1" } else { "0" }.to_string();
@@ -893,6 +1101,13 @@ impl Settings {
                 FrameGen::Dlss => {
                     set("VICTORY_FRAMEGEN", "1");
                     set("VICTORY_FRAMEGEN_X", &self.framegen_x.clamp(2, 6).to_string());
+                    // DLSS Frame Generation comes through Streamline whatever
+                    // upscales: without the folder the layer looked in its own
+                    // default and left frame generation off (2026-12-03, FSR and
+                    // the title's own upscaler chosen).
+                    if !self.streamline_dir.trim().is_empty() {
+                        set("VICTORY_STREAMLINE_DIR", self.streamline_dir.trim());
+                    }
                 }
             }
             if framegen != FrameGen::Off {
@@ -952,10 +1167,12 @@ impl Settings {
             if self.coalesce_kb > 0 {
                 set("VICTORY_UM_COALESCE_KB", &self.coalesce_kb.to_string());
             }
-            if (0.05..=1.0).contains(&self.lod_scale) {
+            // 0.50 is the title's own scale: at or above it the patch changes nothing.
+            if (0.05..0.5).contains(&self.lod_scale) {
                 set("VICTORY_LOD_SCALE", &format!("{:.2}", self.lod_scale));
             }
-            if (0.25..=16.0).contains(&self.small_cull) {
+            // 1.0 is the title's own threshold: at or under it the patch changes nothing.
+            if self.small_cull > 1.0 && self.small_cull <= 16.0 {
                 set("VICTORY_SMALL_CULL", &format!("{:.1}", self.small_cull));
             }
             if self.vehicle_lod_bias != 0.0 && (-2.0..=4.0).contains(&self.vehicle_lod_bias) {
@@ -977,6 +1194,12 @@ impl Settings {
                 set("VICTORY_FOLIAGE_TIER", "0");
                 set("VICTORY_GRASS_SHADOWS", "0");
             }
+            if self.no_cables {
+                set("VICTORY_NO_CABLES", "1");
+            }
+            if self.draw_census {
+                set("VICTORY_DRAW_CENSUS", "1");
+            }
             if self.no_shadows {
                 set("VICTORY_NO_SHADOWS", "1");
                 set("VICTORY_LOW_SHADOWS", "512");
@@ -989,12 +1212,34 @@ impl Settings {
                 set("VICTORY_NO_REFLECTIONS", "1");
                 set("VICTORY_MIRROR_AMBIENT", "0");
             }
+            if self.ram16 {
+                set("VICTORY_WINDOW_KB", "512");
+                set("VICTORY_WINDOW_TAILS", "1");
+                set("VICTORY_EARLY_TEXTURES_MS", "100");
+            }
             if self.low_traffic {
                 set("VICTORY_NO_HORIZON_TRAFFIC", "1");
                 set("VICTORY_ITER_TIER", "0");
                 set("VICTORY_TESS_LOW", "1");
-                let bias = self.vehicle_lod_bias.max(3.5).min(4.0);
-                set("VICTORY_VEHICLE_LOD_BIAS", &format!("{:.2}", bias));
+                // +3.5 only when the vehicle LOD slider is left at the title's own:
+                // a value chosen there wins (it was overridden before, 2026-12-03).
+                if self.vehicle_lod_bias == 0.0 {
+                    set("VICTORY_VEHICLE_LOD_BIAS", "3.50");
+                }
+            }
+            let vd = self.vehicle_density.trim();
+            if !vd.is_empty() && vd != "0" && !vd.eq_ignore_ascii_case("stock") {
+                set("VICTORY_VEHICLE_DENSITY", vd);
+            }
+            let pd = self.ped_density.trim();
+            if !pd.is_empty() && pd != "0" && !pd.eq_ignore_ascii_case("stock") {
+                set("VICTORY_PED_DENSITY", pd);
+            }
+            if (1536..=3968).contains(&self.stream_pool_mb) {
+                set("VICTORY_STREAM_POOL_MB", &self.stream_pool_mb.to_string());
+            }
+            if (0.10..1.0).contains(&self.world_dist_scale) {
+                set("VICTORY_WORLD_DIST_SCALE", &format!("{:.2}", self.world_dist_scale));
             }
         }
         for item in self.extra_env.split([';', '\n']) {
@@ -1021,8 +1266,19 @@ impl Settings {
                 s.framegen = FrameGen::Fsr;
             }
         }
-        // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
-        s.layer = Layer::Ours;
+        // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer;
+        // Leonida stays.
+        s.layer = s.layer.current();
+        // The old slider started at 1.0, the title's own threshold: switched on
+        // but culling nothing. Those runs meant the balanced level.
+        if (0.25..1.5).contains(&s.small_cull) {
+            s.small_cull = 2.0;
+        }
+        // The old LOD slider ended at 0.50, the title's own scale: those runs
+        // were stock, so they show as off now.
+        if s.lod_scale >= 0.5 {
+            s.lod_scale = 0.0;
+        }
         s
     }
 
@@ -1377,8 +1633,12 @@ impl SavedProfile {
         s.language = current.language;
         s.close_on_launch = current.close_on_launch;
         s.reopen_after_game = current.reopen_after_game;
-        // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer.
-        s.layer = Layer::Ours;
+        // Legacy VIctory-NVIDIA layer selections fall back to our foxhound layer;
+        // Leonida stays, and its folder is the one set now when the profile has none.
+        s.layer = s.layer.current();
+        if s.leonida_dir.trim().is_empty() {
+            s.leonida_dir = current.leonida_dir.clone();
+        }
         s
     }
 }
@@ -1426,6 +1686,7 @@ impl Settings {
             Layer::Ours => "bizim katman",
             Layer::Nvidia => "VIctory-NVIDIA",
             Layer::Both => "ikisi bir arada",
+            Layer::Leonida => "Leonida (mandy)",
         };
         let mut line = format!("{console} · {picture} · {upscaler} · {framegen} · {layer} · doku {} MB/kare", self.texture_stage_mb);
         match self.rebar_windows {
@@ -1537,6 +1798,126 @@ mod ui_preference_tests {
         assert!(s.env().iter().any(|(k, v)| k == "VICTORY_NO_TREES" && v == "1"));
     }
 
+    /// Leonida gets our content settings by its names, and none of foxhound's
+    /// layer tuning; the switches follow the console, frame generation and DLSS.
+    #[test]
+    fn leonida_gets_content_settings_and_switches() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        s.no_cables = true;
+        s.no_trees = true;
+        s.texture_guard = false;
+        s.vehicle_density = "low".into();
+        s.extra_env = "VICTORY_WORLD_DIST_SCALE=0.20; VICTORY_MIP_BIAS=1.5".into();
+        let more = s.leonida_more();
+        let has = |k: &str, v: &str| more.iter().any(|(n, x)| n == k && x == v);
+        assert!(has("LEONIDA_NO_CABLES", "1") && has("LEONIDA_NO_TREES", "1"));
+        assert!(has("LEONIDA_TEXTURE_GUARD", "0"));
+        assert!(has("LEONIDA_WORLD_DIST_SCALE", "0.20"));
+        // Our THIN choice wins over Leonida's script (on with six threads).
+        assert!(has("LEONIDA_THIN", "0"));
+        // The speed pack's 512 MB card windows in place of Leonida's 3 GB.
+        let mut p = s.clone();
+        p.perf_pack = true;
+        assert!(p.leonida_more().iter().any(|(n, v)| n == "LEONIDA_WINDOWS_BAR_MB" && v == "512"));
+        assert!(more.iter().all(|(n, _)| n.starts_with("LEONIDA_")));
+        // foxhound's layer tuning and settings Leonida does not have stay out.
+        assert!(!more.iter().any(|(n, _)| n == "LEONIDA_PIPELINE_WAIT_MS" || n == "LEONIDA_MIP_BIAS" || n == "LEONIDA_OUTPUT"));
+
+        s.console = Console::SeriesS;
+        s.display = Display::Fullscreen;
+        s.framegen = FrameGen::Off;
+        s.upscaler = Upscaler::Dlss;
+        s.upscale_mode = UpscaleMode::UltraPerformance;
+        assert_eq!(s.leonida_switches(), ("SeriesS,Fullscreen,NoFrameGen".into(), "ultra".into(), 0));
+        s.framegen = FrameGen::Dlss;
+        s.framegen_x = 9;
+        s.upscaler = Upscaler::Own;
+        s.display = Display::Windowed;
+        assert_eq!(s.leonida_switches(), ("SeriesS".into(), String::new(), 6));
+    }
+
+    /// Loading the settings file and switching to a saved profile keep Leonida
+    /// (they used to set every layer to `Ours`); the legacy layers become `Ours`.
+    #[test]
+    fn loading_and_profiles_keep_leonida() {
+        let dir = std::env::temp_dir().join(format!("riptide-layer-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("victory-launcher.json");
+        for (layer, want) in [(Layer::Leonida, Layer::Leonida), (Layer::Nvidia, Layer::Ours), (Layer::Ours, Layer::Ours)] {
+            let mut s = Settings::default();
+            s.layer = layer;
+            s.leonida_dir = r"D:\mandy".into();
+            std::fs::write(&file, serde_json::to_string(&s).unwrap()).unwrap();
+            let loaded = Settings::load(&file);
+            assert_eq!(loaded.layer, want, "{layer:?}");
+            assert_eq!(loaded.leonida_dir, r"D:\mandy");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut saved = Settings::default();
+        saved.layer = Layer::Leonida;
+        let profile = SavedProfile { name: "p".into(), settings: saved };
+        let mut current = Settings::default();
+        current.leonida_dir = r"E:\mandy".into();
+        let applied = profile.applied_to(&current);
+        assert_eq!((applied.layer, applied.leonida_dir.as_str()), (Layer::Leonida, r"E:\mandy"));
+    }
+
+    /// DLSS Frame Generation gets the Streamline folder whatever upscales
+    /// (with FSR or the title's own it was left out, and frame generation off).
+    #[test]
+    fn dlss_frame_generation_gets_streamline_with_any_upscaler() {
+        for upscaler in [Upscaler::Own, Upscaler::Fsr, Upscaler::Dlss] {
+            let mut s = Settings::default();
+            s.foxhound = true;
+            s.framegen = FrameGen::Dlss;
+            s.upscaler = upscaler;
+            s.streamline_dir = r"C:\sl\bin\x64".into();
+            let env = s.env();
+            assert!(
+                env.iter().any(|(k, v)| k == "VICTORY_STREAMLINE_DIR" && v == r"C:\sl\bin\x64"),
+                "{upscaler:?}"
+            );
+        }
+    }
+
+    /// 1.0 is the title's own small-object threshold: sending it patches the
+    /// title to what it already does, so only levels above it go out.
+    #[test]
+    fn small_cull_at_stock_threshold_is_not_sent() {
+        let sent = |v: f32| {
+            let mut s = Settings::default();
+            s.foxhound = true;
+            s.small_cull = v;
+            s.env().into_iter().find(|(k, _)| k == "VICTORY_SMALL_CULL").map(|(_, v)| v)
+        };
+        assert_eq!(sent(0.0), None);
+        assert_eq!(sent(1.0), None);
+        assert_eq!(sent(2.0).as_deref(), Some("2.0"));
+        assert_eq!(sent(4.5).as_deref(), Some("4.5"));
+    }
+
+    /// The start script is ASCII (Windows PowerShell 5.1 reads it as ANSI) and
+    /// takes the launcher's `RIPTIDE_LEONIDA_*` as Leonida's `-More`.
+    #[test]
+    fn leonida_start_script_is_ascii_and_passes_more() {
+        assert!(LEONIDA_START_SCRIPT.is_ascii());
+        assert!(LEONIDA_START_SCRIPT.contains("Env:RIPTIDE_LEONIDA_*") && LEONIDA_START_SCRIPT.contains("More = $more"));
+        assert_eq!("RIPTIDE_".len(), 8);
+    }
+
+    #[test]
+    fn no_cables_and_draw_census_emit_env_without_retranslating_shaders() {
+        let mut s = Settings::default();
+        s.foxhound = true;
+        assert!(!s.env().iter().any(|(k, _)| k == "VICTORY_NO_CABLES" || k == "VICTORY_DRAW_CENSUS"));
+        s.no_cables = true;
+        s.draw_census = true;
+        assert!(not_of_shaders("VICTORY_NO_CABLES") && not_of_shaders("VICTORY_DRAW_CENSUS"));
+        assert!(s.env().iter().any(|(k, v)| k == "VICTORY_NO_CABLES" && v == "1"));
+        assert!(s.env().iter().any(|(k, v)| k == "VICTORY_DRAW_CENSUS" && v == "1"));
+    }
+
     #[test]
     fn no_shadows_no_reflections_and_low_traffic_emit_expected_env_without_retranslating_shaders() {
         let mut s = Settings::default();
@@ -1545,6 +1926,10 @@ mod ui_preference_tests {
         s.no_shadows = true;
         s.no_reflections = true;
         s.low_traffic = true;
+        s.vehicle_density = "low".into();
+        s.ped_density = "med".into();
+        s.stream_pool_mb = 2048;
+        s.world_dist_scale = 0.50;
         s.vehicle_lod_bias = 1.0;
         let env = s.env();
         let has = |key: &str, val: &str| env.iter().any(|(k, v)| k == key && v == val);
@@ -1560,7 +1945,17 @@ mod ui_preference_tests {
         assert!(has("VICTORY_NO_HORIZON_TRAFFIC", "1"));
         assert!(has("VICTORY_ITER_TIER", "0"));
         assert!(has("VICTORY_TESS_LOW", "1"));
-        assert!(has("VICTORY_VEHICLE_LOD_BIAS", "3.50"));
+        // The slider's own value wins over the traffic switch's +3.5 ...
+        assert!(has("VICTORY_VEHICLE_LOD_BIAS", "1.00"));
+        assert!(!has("VICTORY_VEHICLE_LOD_BIAS", "3.50"));
+        // ... which applies only with the slider at the title's own.
+        let mut t = s.clone();
+        t.vehicle_lod_bias = 0.0;
+        assert!(t.env().iter().any(|(k, v)| k == "VICTORY_VEHICLE_LOD_BIAS" && v == "3.50"));
+        assert!(has("VICTORY_VEHICLE_DENSITY", "low"));
+        assert!(has("VICTORY_PED_DENSITY", "med"));
+        assert!(has("VICTORY_STREAM_POOL_MB", "2048"));
+        assert!(has("VICTORY_WORLD_DIST_SCALE", "0.50"));
         for k in [
             "VICTORY_NO_SHADOWS",
             "VICTORY_LOW_SHADOWS",
@@ -1573,6 +1968,10 @@ mod ui_preference_tests {
             "VICTORY_NO_HORIZON_TRAFFIC",
             "VICTORY_ITER_TIER",
             "VICTORY_TESS_LOW",
+            "VICTORY_VEHICLE_DENSITY",
+            "VICTORY_PED_DENSITY",
+            "VICTORY_STREAM_POOL_MB",
+            "VICTORY_WORLD_DIST_SCALE",
         ] {
             assert!(not_of_shaders(k), "{k} must stay in NOT_OF_SHADERS");
         }

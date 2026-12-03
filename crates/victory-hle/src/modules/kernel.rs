@@ -434,6 +434,187 @@ pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> 
     unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
 }
 
+/// `SetThreadGroupAffinity` / `SetThreadAffinityMask` policy for Xbox titles
+/// (`VICTORY_CPU_AFFINITY`):
+/// - `balance` (default on <= 8 logical CPUs, e.g. 6c/6t): unlocks single-core
+///   Xbox pins to the full host process affinity mask so Windows can migrate
+///   runnable title threads around `victory-gpu`, `dstorage`, and driver work,
+///   while setting `SetThreadIdealProcessorEx` modulo the host core count to
+///   spread threads evenly across all cores and preserve L2 cache locality.
+/// - `remap` (default on > 8 logical CPUs): keeps requested pins and folds any
+///   out-of-range Xbox core bits (e.g. core 6 = `0x40` on a 6-core CPU) into
+///   the host mask so `SetThreadGroupAffinity` never fails with
+///   `ERROR_INVALID_PARAMETER`.
+/// - `stock` / `0`: passes the title's masks straight through to Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AffinityMode {
+    Balance,
+    Remap,
+    Stock,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GroupAffinity {
+    pub mask: usize,
+    pub group: u16,
+    pub reserved: [u16; 3],
+}
+
+fn affinity_mode_from(raw: Option<&str>, logical_cpus: usize) -> AffinityMode {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("stock" | "0" | "off") => AffinityMode::Stock,
+        Some("remap") => AffinityMode::Remap,
+        Some("balance" | "unlock" | "all" | "1") => AffinityMode::Balance,
+        _ => {
+            if logical_cpus <= 8 {
+                AffinityMode::Balance
+            } else {
+                AffinityMode::Remap
+            }
+        }
+    }
+}
+
+fn affinity_mode() -> AffinityMode {
+    static MODE: std::sync::OnceLock<AffinityMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
+        let raw = std::env::var("VICTORY_CPU_AFFINITY").ok();
+        let mode = affinity_mode_from(raw.as_deref(), logical);
+        tracing::info!(?mode, logical, "title CPU affinity policy (VICTORY_CPU_AFFINITY)");
+        mode
+    })
+}
+
+fn host_core_indices(host_mask: usize) -> Vec<u8> {
+    (0..usize::BITS as u8)
+        .filter(|&bit| (host_mask & (1usize << bit)) != 0)
+        .collect()
+}
+
+fn remap_mask(asked: usize, host_mask: usize) -> usize {
+    if host_mask == 0 || asked == 0 {
+        return host_mask;
+    }
+    if (asked & host_mask) == asked {
+        return asked;
+    }
+    let cores = host_core_indices(host_mask);
+    if cores.is_empty() {
+        return host_mask;
+    }
+    let mut remapped = 0usize;
+    for bit in 0..usize::BITS as usize {
+        if (asked & (1usize << bit)) != 0 {
+            let target = cores[bit % cores.len()];
+            remapped |= 1usize << target;
+        }
+    }
+    if remapped == 0 { host_mask } else { remapped }
+}
+
+fn preferred_core(asked: usize, host_mask: usize, counter: usize) -> Option<u8> {
+    let cores = host_core_indices(host_mask);
+    if cores.is_empty() {
+        return None;
+    }
+    let idx = if asked != 0 && asked.count_ones() <= 2 {
+        (asked.trailing_zeros() as usize) % cores.len()
+    } else {
+        counter % cores.len()
+    };
+    Some(cores[idx])
+}
+
+fn resolve_affinity(
+    asked: usize,
+    host_mask: usize,
+    mode: AffinityMode,
+    counter: usize,
+) -> (usize, Option<u8>) {
+    match mode {
+        AffinityMode::Stock => (asked, None),
+        AffinityMode::Remap => (remap_mask(asked, host_mask), None),
+        AffinityMode::Balance => {
+            let mask = if host_mask != 0 { host_mask } else { asked };
+            (mask, preferred_core(asked, host_mask, counter))
+        }
+    }
+}
+
+fn process_affinity_mask() -> usize {
+    static MASK: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MASK.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            let mut proc_mask: usize = 0;
+            let mut sys_mask: usize = 0;
+            // SAFETY: querying the current process's own affinity mask.
+            let ok = unsafe {
+                host::get_process_affinity_mask(&mut proc_mask, &mut sys_mask)
+            };
+            if ok != 0 && proc_mask != 0 {
+                return proc_mask;
+            }
+        }
+        let n = std::thread::available_parallelism()
+            .map_or(6, |n| n.get())
+            .min(usize::BITS as usize);
+        if n == usize::BITS as usize {
+            usize::MAX
+        } else {
+            (1usize << n) - 1
+        }
+    })
+}
+
+/// Overrides `SetThreadGroupAffinity` so Xbox 7-core hard-pins distribute
+/// cleanly across all host cores without failing on out-of-range bits.
+pub extern "system" fn SetThreadGroupAffinity(
+    thread: *mut c_void,
+    group_affinity: *const GroupAffinity,
+    previous: *mut GroupAffinity,
+) -> i32 {
+    if group_affinity.is_null() {
+        return host::set_thread_group_affinity(thread, group_affinity, previous);
+    }
+    // SAFETY: checked non-null; the title passes a valid GROUP_AFFINITY.
+    let mut ga = unsafe { *group_affinity };
+    let asked = ga.mask;
+    let mode = affinity_mode();
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call_idx = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (applied, ideal) = resolve_affinity(asked, process_affinity_mask(), mode, call_idx);
+    if let Some(core) = ideal {
+        host::set_thread_ideal_processor_ex(thread, ga.group, core);
+    }
+    ga.mask = applied;
+    if call_idx < 16 || (call_idx + 1).is_power_of_two() {
+        tracing::info!(
+            call = call_idx + 1,
+            asked = format_args!("{asked:#x}"),
+            applied = format_args!("{applied:#x}"),
+            ideal,
+            ?mode,
+            "SetThreadGroupAffinity"
+        );
+    }
+    host::set_thread_group_affinity(thread, &ga, previous)
+}
+
+/// See [`SetThreadGroupAffinity`].
+pub extern "system" fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize {
+    let mode = affinity_mode();
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call_idx = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (applied, ideal) = resolve_affinity(mask, process_affinity_mask(), mode, call_idx);
+    if let Some(core) = ideal {
+        host::set_thread_ideal_processor_ex(thread, 0, core);
+    }
+    host::set_thread_affinity_mask(thread, applied)
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "kernel",
@@ -442,6 +623,7 @@ pub(crate) fn module() -> HleModule {
             "kernelbase.dll",
             "api-ms-win-core-libraryloader-*",
             "api-ms-win-core-processthreads-*",
+            "api-ms-win-core-processtopology-*",
             "api-ms-win-core-debug-*",
             "api-ms-win-core-errorhandling-*",
             "api-ms-win-crt-runtime-*",
@@ -469,6 +651,8 @@ pub(crate) fn module() -> HleModule {
             hle_export!(TerminateProcess),
             hle_export!(SetUnhandledExceptionFilter),
             hle_export!(SetThreadPriority),
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadAffinityMask),
         ],
     }
 }
@@ -489,7 +673,70 @@ mod host {
         DisableThreadLibraryCalls, GetModuleFileNameA, GetModuleFileNameW, GetModuleHandleA,
         GetModuleHandleW, GetProcAddress, LoadLibraryExA, LoadLibraryExW,
     };
-    use windows_sys::Win32::System::Threading::TerminateProcess;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+
+    #[repr(C)]
+    struct ProcessorNumber {
+        group: u16,
+        number: u8,
+        reserved: u8,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        #[link_name = "GetProcessAffinityMask"]
+        fn win_get_process_affinity_mask(
+            process: *mut c_void,
+            process_mask: *mut usize,
+            system_mask: *mut usize,
+        ) -> i32;
+        #[link_name = "SetThreadGroupAffinity"]
+        fn win_set_thread_group_affinity(
+            thread: *mut c_void,
+            group_affinity: *const super::GroupAffinity,
+            previous: *mut super::GroupAffinity,
+        ) -> i32;
+        #[link_name = "SetThreadAffinityMask"]
+        fn win_set_thread_affinity_mask(thread: *mut c_void, mask: usize) -> usize;
+        #[link_name = "SetThreadIdealProcessorEx"]
+        fn win_set_thread_ideal_processor_ex(
+            thread: *mut c_void,
+            ideal: *const ProcessorNumber,
+            previous: *mut ProcessorNumber,
+        ) -> i32;
+    }
+
+    pub unsafe fn get_process_affinity_mask(
+        process_mask: *mut usize,
+        system_mask: *mut usize,
+    ) -> i32 {
+        // SAFETY: querying current process affinity into valid out pointers.
+        unsafe { win_get_process_affinity_mask(GetCurrentProcess(), process_mask, system_mask) }
+    }
+
+    pub fn set_thread_group_affinity(
+        thread: *mut c_void,
+        group_affinity: *const super::GroupAffinity,
+        previous: *mut super::GroupAffinity,
+    ) -> i32 {
+        // SAFETY: forwards to kernel32 SetThreadGroupAffinity.
+        unsafe { win_set_thread_group_affinity(thread, group_affinity, previous) }
+    }
+
+    pub fn set_thread_affinity_mask(thread: *mut c_void, mask: usize) -> usize {
+        // SAFETY: forwards to kernel32 SetThreadAffinityMask.
+        unsafe { win_set_thread_affinity_mask(thread, mask) }
+    }
+
+    pub fn set_thread_ideal_processor_ex(thread: *mut c_void, group: u16, core: u8) {
+        let ideal = ProcessorNumber {
+            group,
+            number: core,
+            reserved: 0,
+        };
+        // SAFETY: best-effort hint to the scheduler.
+        let _ = unsafe { win_set_thread_ideal_processor_ex(thread, &ideal, std::ptr::null_mut()) };
+    }
 
     unsafe extern "C" {
         #[link_name = "exit"]
@@ -655,6 +902,20 @@ mod host {
     pub(super) fn disable_thread_library_calls(_: *mut c_void) -> i32 {
         0
     }
+
+    pub(super) fn set_thread_group_affinity(
+        _: *mut c_void,
+        _: *const super::GroupAffinity,
+        _: *mut super::GroupAffinity,
+    ) -> i32 {
+        1
+    }
+
+    pub(super) fn set_thread_affinity_mask(_: *mut c_void, mask: usize) -> usize {
+        mask
+    }
+
+    pub(super) fn set_thread_ideal_processor_ex(_: *mut c_void, _: u16, _: u8) {}
 
     pub(super) fn exit(code: i32) -> ! {
         std::process::exit(code)
@@ -827,5 +1088,35 @@ mod tests {
             let last = unsafe { windows_sys::Win32::Foundation::GetLastError() };
             assert_eq!(last, ERROR_INSUFFICIENT_BUFFER);
         }
+    }
+
+    #[test]
+    fn cpu_affinity_policy_and_6core_distribution() {
+        assert_eq!(affinity_mode_from(None, 6), AffinityMode::Balance);
+        assert_eq!(affinity_mode_from(None, 8), AffinityMode::Balance);
+        assert_eq!(affinity_mode_from(None, 12), AffinityMode::Remap);
+        assert_eq!(affinity_mode_from(Some("stock"), 6), AffinityMode::Stock);
+        assert_eq!(affinity_mode_from(Some("0"), 6), AffinityMode::Stock);
+        assert_eq!(affinity_mode_from(Some("remap"), 6), AffinityMode::Remap);
+        assert_eq!(affinity_mode_from(Some("balance"), 16), AffinityMode::Balance);
+
+        let host_6c = 0x3Fusize;
+        assert_eq!(remap_mask(0x40, host_6c), 0x01);
+        assert_eq!(remap_mask(0x7F, host_6c), 0x3F);
+        assert_eq!(remap_mask(0x04, host_6c), 0x04);
+
+        for bit in 0..7usize {
+            let (mask, ideal) = resolve_affinity(1usize << bit, host_6c, AffinityMode::Balance, bit);
+            assert_eq!(mask, host_6c);
+            assert_eq!(ideal, Some((bit % 6) as u8));
+        }
+
+        assert_eq!(
+            crate::registry::lookup(
+                "api-ms-win-core-processtopology-l1-1-0.dll",
+                "SetThreadGroupAffinity"
+            ),
+            Some(SetThreadGroupAffinity as *const () as usize)
+        );
     }
 }

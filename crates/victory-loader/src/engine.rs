@@ -316,6 +316,52 @@ pub fn asked_world_dist_scale() -> Option<f32> {
     val
 }
 
+/// Parses `VICTORY_VEHICLE_DENSITY` / `VICTORY_PED_DENSITY` (`0.0..1.0`, or `none`/`min`/`low`/`med`/`high`; stock = `1.0`).
+pub fn parse_density(spec: &str) -> Option<f32> {
+    let s = spec.trim().to_ascii_lowercase();
+    if s.is_empty() || s == "stock" || s == "off" || s == "1" || s == "1.0" || s == "0" {
+        return None;
+    }
+    let val = match s.as_str() {
+        "none" | "zero" | "0.0" => 0.0,
+        "min" => 0.10,
+        "low" => 0.25,
+        "med" | "medium" => 0.50,
+        "high" => 0.75,
+        _ => s.parse::<f32>().ok()?,
+    };
+    (val.is_finite() && (0.0..1.0).contains(&val)).then_some(val)
+}
+
+fn asked_density(name: &str) -> Option<f32> {
+    let spec = std::env::var(name).ok()?;
+    let trimmed = spec.trim();
+    if trimmed.is_empty()
+        || trimmed == "0"
+        || trimmed == "1"
+        || trimmed == "1.0"
+        || trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("stock")
+    {
+        return None;
+    }
+    let val = parse_density(trimmed);
+    if val.is_none() {
+        eprintln!("VIctory: {name}={spec}: expected stock/none/min/low/med/high or float 0.0..1.0");
+    }
+    val
+}
+
+/// Reads `VICTORY_VEHICLE_DENSITY` (`CVehiclePopulation` random + parked density multiplier).
+pub fn asked_vehicle_density() -> Option<f32> {
+    asked_density("VICTORY_VEHICLE_DENSITY")
+}
+
+/// Reads `VICTORY_PED_DENSITY` (`CPedPopulation` base + scenario/crowd density multiplier).
+pub fn asked_ped_density() -> Option<f32> {
+    asked_density("VICTORY_PED_DENSITY")
+}
+
 /// Parses `VICTORY_SHADOW_CASCADES` (`1..=3`, stock = `4`).
 pub fn parse_shadow_cascades(spec: &str) -> Option<u32> {
     let s = spec.trim();
@@ -716,6 +762,79 @@ pub const RT_BVH_POOL_TIER: Site = Site {
         0xe9, 0xd3, 0x43, 0x50, 0xfb, // jmp +0xbfb0b0
     ],
 };
+
+/// `+0x0b94800`..`+0x0b9480b` (`game_scarlett_master.exe` `1.0.2.1`):
+/// `CVehiclePopulation` per-frame reset of random traffic multiplier `[+0x0a4a7d28] = 1.0f`.
+pub const VEH_DENSITY_RANDOM: Site = Site {
+    at: 0xb94800,
+    what: "CVehiclePopulation random vehicle per-frame density reset",
+    bytes: &[0xc7, 0x05, 0x1e, 0x35, 0x91, 0x09, 0x00, 0x00, 0x80, 0x3f, 0xc3],
+};
+
+/// `+0x095c709`..`+0x095c713` (`game_scarlett_master.exe` `1.0.2.1`):
+/// `CVehiclePopulation` per-frame reset of parked vehicle multiplier `[+0x0a4a7d20] = 1.0f`.
+pub const VEH_DENSITY_PARKED: Site = Site {
+    at: 0x95c709,
+    what: "CVehiclePopulation parked vehicle per-frame density reset",
+    bytes: &[0xc7, 0x05, 0x0d, 0xb6, 0xb4, 0x09, 0x00, 0x00, 0x80, 0x3f],
+};
+
+/// `+0x06dd58a0`..`+0x06dd58a4` (`game_scarlett_master.exe` `1.0.2.1`):
+/// `CPedPopulation` base density multiplier `.data` float (stock `1.0f`).
+pub const PED_DENSITY_BASE: Site = Site {
+    at: 0x6dd58a0,
+    what: "CPedPopulation base density multiplier (.data)",
+    bytes: &[0x00, 0x00, 0x80, 0x3f],
+};
+
+/// `+0x3b68cd0`..`+0x3b68ce4` (`game_scarlett_master.exe` `1.0.2.1`):
+/// `CPedPopulation` per-frame reset writing `1.0f` to `[+0x06dd58a0]` and `[+0x06dd58a4]`.
+pub const PED_DENSITY_RESET: Site = Site {
+    at: 0x3b68cd0,
+    what: "CPedPopulation base density multiplier reset",
+    bytes: &[
+        0xc4, 0xe2, 0x79, 0x18, 0x05, 0xff, 0xe1, 0x45, 0x02,
+        0xc5, 0xf8, 0x13, 0x05, 0xbf, 0xcb, 0x26, 0x03, 0xc3, 0xcc, 0xcc,
+    ],
+};
+
+/// `+0x00e9f40`..`+0x00e9f59` (`game_scarlett_master.exe` `1.0.2.1`):
+/// `CPedPopulation` scenario/crowd density multiplier getter (multiplied by `[+0x06dd58a0]` before `ret`).
+pub const PED_DENSITY_GETTER: Site = Site {
+    at: 0xe9f40,
+    what: "CPedPopulation scenario/crowd density multiplier getter",
+    bytes: &[
+        0xc5, 0xfa, 0x10, 0x05, 0x3c, 0xb9, 0xce, 0x06,
+        0xc5, 0xfa, 0x59, 0x05, 0x28, 0xb9, 0xce, 0x06,
+        0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    ],
+};
+
+pub fn veh_density_random_code(density: f32) -> Vec<u8> {
+    let mut code = VEH_DENSITY_RANDOM.bytes.to_vec();
+    code[6..10].copy_from_slice(&density.to_le_bytes());
+    code
+}
+
+pub fn veh_density_parked_code(density: f32) -> Vec<u8> {
+    let mut code = VEH_DENSITY_PARKED.bytes.to_vec();
+    code[6..10].copy_from_slice(&density.to_le_bytes());
+    code
+}
+
+pub fn ped_density_reset_code(density: f32) -> Vec<u8> {
+    let mut code = vec![0xc7, 0x05, 0xc6, 0xcb, 0x26, 0x03];
+    code.extend_from_slice(&density.to_le_bytes());
+    code.extend_from_slice(&[0xc7, 0x05, 0xc0, 0xcb, 0x26, 0x03, 0x00, 0x00, 0x80, 0x3f, 0xc3]);
+    code
+}
+
+pub fn ped_density_getter_code() -> Vec<u8> {
+    let mut code = PED_DENSITY_GETTER.bytes[..16].to_vec();
+    // vmulss xmm0, xmm0, [rip+0x06ceb948] -> [+0x06dd58a0]; ret
+    code.extend_from_slice(&[0xc5, 0xfa, 0x59, 0x05, 0x48, 0xb9, 0xce, 0x06, 0xc3]);
+    code
+}
 
 /// Replacement bytes for [`RING_INIT_GUARD_CAVE`] (`26` bytes):
 /// skips `sub_140122190` on Frame 0 while `qword_1477AE318 == 0 || qword_1477AE348 == 0`,
@@ -1173,6 +1292,29 @@ pub unsafe fn apply_asked(base: usize, size: usize) {
         record_status("VICTORY_ENGINE_STATUS_RT_POOL_LOW", done);
         println!("engine         {} (tier 0) at title+{:#x}: {done:?}", RT_BVH_POOL_TIER.what, RT_BVH_POOL_TIER.at);
     }
+
+    if let Some(d) = asked_vehicle_density() {
+        let changes = [
+            Change { site: &VEH_DENSITY_RANDOM, code: veh_density_random_code(d) },
+            Change { site: &VEH_DENSITY_PARKED, code: veh_density_parked_code(d) },
+        ];
+        // SAFETY: the caller's promise.
+        let done = unsafe { crate::patch::apply_set(base, size, &changes) };
+        record_status("VICTORY_ENGINE_STATUS_VEHICLE_DENSITY", done);
+        println!("engine         CVehiclePopulation density ({d:.2}x) at title+{:#x}: {done:?}", VEH_DENSITY_RANDOM.at);
+    }
+
+    if let Some(d) = asked_ped_density() {
+        let changes = [
+            Change { site: &PED_DENSITY_BASE, code: d.to_le_bytes().to_vec() },
+            Change { site: &PED_DENSITY_RESET, code: ped_density_reset_code(d) },
+            Change { site: &PED_DENSITY_GETTER, code: ped_density_getter_code() },
+        ];
+        // SAFETY: the caller's promise.
+        let done = unsafe { crate::patch::apply_set(base, size, &changes) };
+        record_status("VICTORY_ENGINE_STATUS_PED_DENSITY", done);
+        println!("engine         CPedPopulation density ({d:.2}x) at title+{:#x}: {done:?}", PED_DENSITY_BASE.at);
+    }
 }
 
 #[cfg(test)]
@@ -1327,6 +1469,11 @@ mod tests {
             &WORLD_LOD_DIST_SCALE,
             &SHADOW_CASCADE_COUNT,
             &RT_BVH_POOL_TIER,
+            &VEH_DENSITY_RANDOM,
+            &VEH_DENSITY_PARKED,
+            &PED_DENSITY_BASE,
+            &PED_DENSITY_RESET,
+            &PED_DENSITY_GETTER,
         ] {
             let off = rva_to_off(site.at);
             assert_eq!(

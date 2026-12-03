@@ -641,7 +641,10 @@ fn scheduler() -> Option<&'static Scheduler> {
         let number = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<i32>().ok());
         let workers = match number("VICTORY_DSTORAGE_WORKERS") {
             Some(n) if n > 0 => n as usize,
-            _ => std::thread::available_parallelism().map_or(4, |n| n.get()),
+            _ => {
+                let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+                if logical <= 8 { (logical / 2).max(2) } else { logical }
+            }
         };
         let priority = number("VICTORY_DSTORAGE_PRIORITY").map_or(-1, |p| p.clamp(-2, 2));
         let started = (0..workers)

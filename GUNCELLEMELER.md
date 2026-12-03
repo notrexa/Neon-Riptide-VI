@@ -2,6 +2,17 @@
 
 [English](CHANGELOG.md) · **Türkçe**
 
+## v4.5 · Antigravity CPU/RAM & Yoğunluk · 3 Aralık 2026
+
+### Katman (`victory.exe`)
+- **6 çekirdek CPU eşit dağılımı (`VICTORY_CPU_AFFINITY`):** `SetThreadGroupAffinity` ve `SetThreadAffinityMask` (`api-ms-win-core-processtopology-*`) çağrıları HLE katmanında yakalanır. `<= 8` mantıksal işlemcide (örn. Ryzen 5 3500X `6c/6t`) varsayılan `balance` modu Xbox'ın 7 çekirdek / 14 thread (`0x3FFF`) kilitlerini tüm çekirdeklere açar ve `SetThreadIdealProcessorEx` ile 0..5 çekirdeklerine dengeli dağıtır. `> 8` çekirdekte varsayılan `remap` modu aralık dışı bitleri güvenli katlar (`VICTORY_CPU_AFFINITY=stock|remap|balance`).
+- **DirectStorage işçi dengesi:** `<= 8` mantıksal işlemcide varsayılan decompression işçi sayısı `(logical / 2).max(2)` (6c/6t için `6 → 3`) olarak dengelendi; hem CPU rekabeti hem geçici RAM kullanımı azalır (`VICTORY_DSTORAGE_WORKERS` ile değiştirilebilir).
+- **Gerçek trafik ve yaya yoğunluğu yamaları (`VICTORY_VEHICLE_DENSITY`, `VICTORY_PED_DENSITY`):** `CVehiclePopulation` (`+0x0b94800`, `+0x095c709`) ve `CPedPopulation` (`+0x06dd58a0`, `+0x3b68cd0`, `+0x00e9f40`) için bayt-doğrulanmış canlı çarpan yamaları (`none`/`min`/`low`/`med`/`high` veya `0.0..1.0`).
+
+### Launcher (`VIRiptide.exe`)
+- **Yeni hazır profil: `Antigravity ayarları`:** 6 çekirdek CPU + 16 GB RAM için tek tıkla optimizasyon (Series S, `2048 MB` streaming havuzu, `%50` dünya LOD, `%25` araç/yaya yoğunluğu, `VICTORY_CPU_AFFINITY=balance`, `VICTORY_DSTORAGE_WORKERS=3`).
+- **Yeni arayüz ayarları (Basit ve Gelişmiş mod):** Araç yoğunluğu, Yaya yoğunluğu, Streaming bellek havuzu (RAM) ve Dünya LOD mesafesi (CPU) — hiçbiri shader önbelleğini yeniden derletmez.
+
 ## v4.4 · Riptide · 2 Aralık 2026
 
 ### Depo

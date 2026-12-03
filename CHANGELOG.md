@@ -2,6 +2,17 @@
 
 **English** · [Türkçe](GUNCELLEMELER.md)
 
+## v4.5 · Antigravity CPU/RAM & Density · 3 December 2026
+
+### Layer
+- **6-core CPU affinity balancing (`VICTORY_CPU_AFFINITY`):** intercepts `SetThreadGroupAffinity` and `SetThreadAffinityMask` (`api-ms-win-core-processtopology-*`). On `<= 8` logical processors (such as 6c/6t Ryzen 5 3500X), defaults to `balance`: unlocks Xbox 7-core / 14-thread (`0x3FFF`) hard-pins to all host cores while setting `SetThreadIdealProcessorEx` modulo the host core count for even load distribution and L2 locality. On `> 8` processors, defaults to `remap` (safely folds out-of-range bits). Override with `VICTORY_CPU_AFFINITY=stock|remap|balance`.
+- **DirectStorage worker cap on `<= 8` threads:** defaults to `(logical / 2).max(2)` workers (e.g., 3 instead of 6 on 6c/6t) to reduce CPU contention and temporary decompression RAM (`VICTORY_DSTORAGE_WORKERS` still overrides).
+- **Live traffic & pedestrian density patches (`VICTORY_VEHICLE_DENSITY`, `VICTORY_PED_DENSITY`):** byte-verified patches for `CVehiclePopulation` (`+0x0b94800`, `+0x095c709`) and `CPedPopulation` (`+0x06dd58a0`, `+0x3b68cd0`, `+0x00e9f40`) supporting `none`, `min`, `low`, `med`, `high`, or `0.0..1.0`.
+
+### Launcher (`VIRiptide.exe`)
+- **New built-in profile: `Antigravity ayarları`:** one-click 6-core CPU + 16 GB RAM preset (Series S, `2048 MB` streaming pool, `50%` world LOD distance, `low` traffic & ped density, `VICTORY_CPU_AFFINITY=balance`, `VICTORY_DSTORAGE_WORKERS=3`).
+- **New UI controls (Simple & Advanced modes):** Vehicle density (`VICTORY_VEHICLE_DENSITY`), Pedestrian density (`VICTORY_PED_DENSITY`), Streaming memory pool (`VICTORY_STREAM_POOL_MB`), and World LOD distance (`VICTORY_WORLD_DIST_SCALE`) — all excluded from shader cache invalidation.
+
 ## v4.4 · Riptide · 2 December 2026
 
 ### Repository
