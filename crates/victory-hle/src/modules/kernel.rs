@@ -482,7 +482,9 @@ fn affinity_mode() -> AffinityMode {
         let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
         let raw = std::env::var("VICTORY_CPU_AFFINITY").ok();
         let mode = affinity_mode_from(raw.as_deref(), logical);
-        tracing::info!(?mode, logical, "title CPU affinity policy (VICTORY_CPU_AFFINITY)");
+        let mask = process_affinity_mask();
+        println!("cpu            SetThreadGroupAffinity policy: {mode:?} ({logical} logical CPUs, mask {mask:#x})");
+        tracing::info!(?mode, logical, mask = format_args!("{mask:#x}"), "title CPU affinity policy (VICTORY_CPU_AFFINITY)");
         mode
     })
 }

@@ -8344,11 +8344,11 @@ thread_local! {
 }
 
 /// Whether a step that writes title memory at a known place forgets only the
-/// copies refreshed ahead whose range it may change (`VICTORY_COPY_SCOPED=1`;
-/// off unless set). After ProjectLeonida/mandy 1d22590b9 (ubiquitarianism).
+/// copies refreshed ahead whose range it may change (`VICTORY_COPY_SCOPED=0`
+/// disables; on by default). After ProjectLeonida/mandy 1d22590b9 (ubiquitarianism).
 fn copy_scoped() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_COPY_SCOPED").is_some_and(|v| v == "1")) && crate::watch::once()
+    *ON.get_or_init(|| std::env::var_os("VICTORY_COPY_SCOPED").is_none_or(|v| v != "0")) && crate::watch::once()
 }
 
 fn written_places(at: usize, len: usize) -> Option<Vec<(usize, usize)>> {

@@ -19,14 +19,18 @@ use victory_pe::ImportSymbol;
 pub const BUILDER_DLL: &str = "XboxBvhBuilder.dll";
 
 /// Whether `XboxBvhBuilder.dll` builds, copies, rehydrations, and validations
-/// are skipped (`VICTORY_BVH_STUB=1`; off unless set, and disabled if
-/// `VICTORY_BVH_BUILDER=1`).
+/// are skipped (`VICTORY_BVH_STUB=0` disables; on by default when
+/// `VICTORY_BVH_BUILDER=1` is not set).
 pub fn stub() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let asked = std::env::var_os("VICTORY_BVH_STUB").is_some_and(|v| v == "1");
+        let asked = std::env::var_os("VICTORY_BVH_STUB").is_none_or(|v| v != "0");
         let builder = std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1");
-        asked && !builder
+        let on = asked && !builder;
+        if on {
+            println!("bvh            XboxBvhBuilder.dll stubbed (VICTORY_BVH_STUB=1)");
+        }
+        on
     })
 }
 
