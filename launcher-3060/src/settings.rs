@@ -258,7 +258,7 @@ impl Profile {
     }
     pub fn blurb(self) -> &'static str {
         match self {
-            Profile::Antigravity => "6 çekirdek CPU + 16 GB RAM için tersine mühendislik profili: Series S, 2048 MB streaming havuzu, 7 GB VRAM tavanı, 64 MB doku paketi, FG kapalı, %25 dünya LOD, %25 araç/yaya yoğunluğu, 6 çekirdek balance + BVH stub + copy-scoped.",
+            Profile::Antigravity => "Net görüntü + 6 çekirdek CPU / 16 GB RAM dengesi: Series S, DLSS Dengeli, ağaçlar ve gölgeler açık (1024px), 2048 MB RAM havuzu, 7 GB VRAM tavanı, 64 MB doku paketi, %50 uzak LOD, %25 trafik/yaya, 6 çekirdek balance + BVH stub + RT havuzu kısık.",
             Profile::ThisPc => "RTX 3060 / Ryzen 5 3500X / 16 GB'ta test edilen ayarlar: 960×540 iç çözünürlük, küçük doku paketleri, normal öncelik, NVIDIA için güvenli yamalar.",
             Profile::Rtx4060 => "RTX 4060 (8 GB) / i5-13400F / 32 GB için: Series S, FSR4 ile 1080p, 8 GB kartta sorun çıkaran Port 1 kapalı, işler hızlı çekirdeklerde. Henüz o sistemde denenmedi.",
             Profile::Vram4 => "4 GB belleği olan kartlar için (cool_fox'un 4 GB ayarları): Series S, 1280x720, küçük kart tamponları, Port 1 kapalı, dokular gerektikçe. Henüz denenmedi.",
@@ -704,15 +704,29 @@ impl Settings {
                 self.no_driver_background = true;
                 self.card_awake = false;
                 self.above_normal_priority = false;
-                self.output = "1280x720".into();
-                self.render_scale = 0.75;
+                self.output = String::new();
+                self.render_scale = 0.0;
+                self.upscaler = Upscaler::Dlss;
+                self.upscale_mode = UpscaleMode::Balanced;
                 self.framegen = FrameGen::Off;
                 self.vram_limit_gb = 7;
+                // Keep visuals sharp: never leave destructive low-poly/no-tree/no-shadow flags stuck on.
+                self.no_shadows = false;
+                self.low_shadows = "1024".into();
+                self.no_reflections = false;
+                self.no_trees = false;
+                self.no_cables = false;
+                self.low_volumetric = false;
+                self.lod_scale = 0.0;
+                self.small_cull = 0.0;
+                self.vehicle_lod_bias = 0.0;
+                self.low_traffic = false;
+                // Pure CPU & RAM optimizations without blurring textures.
                 self.stream_pool_mb = 2048;
-                self.world_dist_scale = 0.25;
+                self.world_dist_scale = 0.50;
                 self.vehicle_density = "low".into();
                 self.ped_density = "low".into();
-                self.extra_env = "VICTORY_CPU_AFFINITY=balance\nVICTORY_DSTORAGE_WORKERS=3\nVICTORY_BVH_STUB=1\nVICTORY_COPY_SCOPED=1\nVICTORY_MIP_BIAS=1".into();
+                self.extra_env = "VICTORY_CPU_AFFINITY=balance\nVICTORY_DSTORAGE_WORKERS=3\nVICTORY_BVH_STUB=1\nVICTORY_COPY_SCOPED=1\nVICTORY_RT_POOL_LOW=1".into();
                 self.foxhound = true;
                 let small = logical_cores <= 8;
                 self.pipeline_workers = if small { 2 } else { 0 };
